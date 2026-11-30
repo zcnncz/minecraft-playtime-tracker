@@ -14,10 +14,8 @@ param(
     [string]$JavaPath = '',
     [object]$GameDir = @(),
     [object]$PclDir = @(),
-    [object]$PclExe = @(),
     [string]$DataDir = '',
     [switch]$ReplaceHome,
-    [switch]$AutoRefresh,
     [switch]$RunOnce,
     [switch]$DesktopShortcut,
     [switch]$Check,
@@ -42,7 +40,6 @@ $script:SetupDir = $PSScriptRoot
 $script:LogBox = $null
 $script:Smoke = [bool]$UiSmoke
 $script:OptReplace = $false
-$script:OptAuto = $false
 $script:OptRun = $true
 $script:OptDesk = $false
 
@@ -359,7 +356,6 @@ function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]
         if ($p) { [void]$lines.Add('pcl=' + $p) }
     }
     [void]$lines.Add('replaceHome=' + [int]$script:OptReplace)
-    [void]$lines.Add('autoRefresh=' + [int]$script:OptAuto)
     [void]$lines.Add('installedAt=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
     [void]$lines.Add('installer=1')
     $path = Join-Path $script:Root 'config.ini'
@@ -405,31 +401,7 @@ function New-Shortcut([string]$lnk, [string]$target, [string]$workdir, [string]$
     $sc.Save()
 }
 
-function Write-LaunchVbs([string]$pclExe) {
-    $path = Join-Path $script:Root '启动PCL.vbs'
-    $text = @"
-' 先静默刷新统计，再启动 PCL —— 由安装器生成
-Option Explicit
-Dim sh, fso, base
-Set sh = CreateObject("WScript.Shell")
-Set fso = CreateObject("Scripting.FileSystemObject")
-base = fso.GetParentFolderName(WScript.ScriptFullName)
-sh.CurrentDirectory = base
-On Error Resume Next
-sh.Run "wscript.exe """ & base & "\refresh.vbs"" /wait", 0, True
-On Error GoTo 0
-sh.Run """$pclExe""", 1, False
-"@
-    [System.IO.File]::WriteAllText($path, ($text -replace "`r?`n", "`r`n"), [System.Text.Encoding]::Unicode)
-    Log '已生成 启动PCL.vbs（先刷新再开 PCL）'
-    $desk = [Environment]::GetFolderPath('Desktop')
-    if ($desk -and (Test-Path -LiteralPath $desk)) {
-        New-Shortcut (Join-Path $desk 'PCL（含时长统计）.lnk') 'wscript.exe' $script:Root ('"' + $path + '"') '先刷新统计再启动 PCL'
-        Log '桌面已创建「PCL（含时长统计）」快捷方式'
-    }
-}
-
-function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string[]]$pclExes, [string]$data) {
+function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string]$data) {
     $result = New-Object System.Collections.ArrayList
 
     if (-not $java -or -not (Test-Path -LiteralPath $java)) {
@@ -526,26 +498,6 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
             } else {
                 Log '⚠ 还没有生成 PCL主页.xaml，跳过替换'
             }
-        }
-    }
-
-    if ($script:OptAuto) {
-        $exe = ''
-        foreach ($e in @($pclExes)) { if ($e -and (Test-Path -LiteralPath $e)) { $exe = $e; break } }
-        if (-not $exe) {
-            foreach ($pcl in $pcls) {
-                try {
-                    $f = @(Get-ChildItem -LiteralPath $pcl -Filter 'Plain Craft Launcher*.exe' -File -ErrorAction SilentlyContinue)
-                    if ($f.Count -gt 0) { $exe = $f[0].FullName; break }
-                } catch { }
-            }
-        }
-        if ($exe) {
-            Write-LaunchVbs $exe
-            [void]$result.Add('已生成 启动PCL.vbs')
-        } else {
-            Log '⚠ 想做「打开 PCL 时自动刷新」，但不知道 PCL 主程序在哪，跳过这一步'
-            [void]$result.Add('自动刷新未配置（缺少 PCL 主程序路径）')
         }
     }
 
@@ -685,7 +637,7 @@ function Show-Ui {
     $lblPcl.ForeColor = [System.Drawing.Color]::DimGray
     $gPcl.Controls.Add($lblPcl)
 
-    $gOpt = New-Group '安装选项' 446 116
+    $gOpt = New-Group '安装选项' 446 92
     $cbReplace = New-Object System.Windows.Forms.CheckBox
     $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到「备份」文件夹）'
     $cbReplace.Location = New-Object System.Drawing.Point(16, 22)
@@ -693,22 +645,16 @@ function Show-Ui {
     $cbReplace.Checked = $true
     $gOpt.Controls.Add($cbReplace)
 
-    $cbAuto = New-Object System.Windows.Forms.CheckBox
-    $cbAuto.Text = '每次打开 PCL 前自动刷新统计（生成 启动PCL.vbs + 桌面快捷方式）'
-    $cbAuto.Location = New-Object System.Drawing.Point(16, 46)
-    $cbAuto.Size = New-Object System.Drawing.Size(660, 22)
-    $gOpt.Controls.Add($cbAuto)
-
     $cbRun = New-Object System.Windows.Forms.CheckBox
     $cbRun.Text = '安装完成后立刻统计一次'
-    $cbRun.Location = New-Object System.Drawing.Point(16, 70)
+    $cbRun.Location = New-Object System.Drawing.Point(16, 46)
     $cbRun.Size = New-Object System.Drawing.Size(660, 22)
     $cbRun.Checked = $true
     $gOpt.Controls.Add($cbRun)
 
     $cbDesk = New-Object System.Windows.Forms.CheckBox
     $cbDesk.Text = '在桌面创建「MC 时长面板」快捷方式'
-    $cbDesk.Location = New-Object System.Drawing.Point(16, 94)
+    $cbDesk.Location = New-Object System.Drawing.Point(16, 70)
     $cbDesk.Size = New-Object System.Drawing.Size(660, 22)
     $gOpt.Controls.Add($cbDesk)
 
@@ -768,7 +714,6 @@ function Show-Ui {
     $form.CancelButton = $btnCancel
 
     $script:JavaPaths = @{}
-    $script:PclExeMap = @{}
 
     $detect = {
         $logBox.Clear()
@@ -806,10 +751,8 @@ function Show-Ui {
         }
 
         $lstPcl.Items.Clear()
-        $script:PclExeMap = @{}
-        foreach ($p in $pclDirs) {
+            foreach ($p in $pclDirs) {
             [void]$lstPcl.Items.Add($p.Dir, $true)
-            if ($p.Exe) { $script:PclExeMap[$p.Dir] = [string]$p.Exe }
             Log ('PCL：' + $p.Dir + '  exe=' + $p.Exe)
         }
         if ($pclDirs.Count -gt 0) {
@@ -831,7 +774,7 @@ function Show-Ui {
         Write-Host ('SMOKE java=[' + $cbJava.Text + '] ' + $lblJava.Text)
         Write-Host ('SMOKE game=' + $lstGame.CheckedItems.Count + ' 项 [' + (($lstGame.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblGame.Text)
         Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
-        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbAuto.Checked + '/' + $cbRun.Checked + '/' + $cbDesk.Checked)
+        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked + '/' + $cbDesk.Checked)
         $form.Close()
         return
     }
@@ -893,12 +836,6 @@ function Show-Ui {
                 return
             }
             if (-not $lstPcl.Items.Contains($p)) { [void]$lstPcl.Items.Add($p, $true) }
-            $exe = ''
-            try {
-                $e = @(Get-ChildItem -LiteralPath $p -Filter 'Plain Craft Launcher*.exe' -File -ErrorAction SilentlyContinue)
-                if ($e.Count -gt 0) { $exe = $e[0].FullName }
-            } catch { }
-            if ($exe) { $script:PclExeMap[$p] = $exe }
             $lblPcl.Text = ('已加入 ' + $p + '。现在共 ' + $lstPcl.CheckedItems.Count + ' 个 PCL 会被接入。')
         }
     })
@@ -932,7 +869,6 @@ function Show-Ui {
         if ($games.Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show('请至少勾选一个游戏目录（点「添加…」也能加）。', 'MC 时长统计'); return }
 
         $script:OptReplace = $cbReplace.Checked
-        $script:OptAuto = $cbAuto.Checked
         $script:OptRun = $cbRun.Checked
         $script:OptDesk = $cbDesk.Checked
 
@@ -948,7 +884,6 @@ function Show-Ui {
         }
         $data = $tbData.Text.Trim()
         $summary += '替换主页：' + $(if ($script:OptReplace) { '是' } else { '否' })
-        $summary += '启动 PCL 时刷新：' + $(if ($script:OptAuto) { '是' } else { '否' })
         $summary += '统计产物目录：' + $(if ($data) { $data } else { $script:Root + '（跟程序放一起）' })
         $summary += ''
         $summary += '确认按这个装？'
@@ -958,8 +893,7 @@ function Show-Ui {
         $btnOk.Enabled = $false
         $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
         try {
-            $exes = @($pcls | ForEach-Object { $script:PclExeMap[$_] })
-            $msg = Invoke-Install $java $games $pcls $exes $data
+            $msg = Invoke-Install $java $games $pcls $data
         } catch {
             $msg = '出错了：' + $_.Exception.Message
             Log $msg
@@ -986,7 +920,6 @@ if ($Check) {
 
 if ($Apply) {
     $script:OptReplace = [bool]$ReplaceHome
-    $script:OptAuto = [bool]$AutoRefresh
     $script:OptRun = [bool]$RunOnce
     $script:OptDesk = [bool]$DesktopShortcut
 
@@ -1004,7 +937,6 @@ if ($Apply) {
             if ($x.Trim()) { $pcls += $x.Trim().TrimEnd('\') }
         }
     }
-    $exes = @($PclExe)
 
     if (-not $j -or $games.Count -eq 0) {
         $pclDirs = @(Find-PclDirs)
@@ -1014,11 +946,10 @@ if ($Apply) {
         if ($games.Count -eq 0) { $games = @($gameDirs) }
         if (@($PclDir).Count -eq 0 -and $pcls.Count -eq 0) {
             $pcls = @($pclDirs | ForEach-Object { $_.Dir })
-            $exes = @($pclDirs | ForEach-Object { $_.Exe })
         }
     }
 
-    $msg = Invoke-Install $j $games $pcls $exes $DataDir
+    $msg = Invoke-Install $j $games $pcls $DataDir
     Write-Host $msg
     if ($msg -like '*无效*' -or $msg -like '*没有*' -or $msg -like '*太旧*') { exit 1 }
     exit 0
