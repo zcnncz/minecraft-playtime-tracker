@@ -32,7 +32,7 @@ public class Refresh {
     static final String X0 = "<!-- ===== 统计卡片 开始（自动生成，改这里会被覆盖） ===== -->";
     static final String X1 = "<!-- ===== 统计卡片 结束 ===== -->";
 
-    static Path DIR, HOME, INDEX, PANEL, TPL, XAML_TPL;
+    static Path DIR, DATA, HOME, INDEX, PANEL, TPL, XAML_TPL;
     static final List<Path> CLI_PCL_DIRS = new ArrayList<>();   // --pcl（可重复多次）
     static final List<Path> CLI_MC_DIRS = new ArrayList<>();    // --mc （可重复多次）
     static final List<Path> PCL_DIRS = new ArrayList<>();       // 接入的所有 PCL 数据目录
@@ -61,11 +61,27 @@ public class Refresh {
                 if (d != null && Files.exists(d.resolve("panel.tpl.html"))) DIR = d;
             } catch (Exception ignore) { }
 
-            HOME = DIR.resolve("PCL主页.xaml");
-            INDEX = DIR.resolve("sessions.json");
-            PANEL = DIR.resolve("panel.html");
+            // 数据目录：默认跟程序放一起；config.ini 里写了 data= 就改到那里去。
+            // 模板和 jar 永远在程序目录，只有「生成物」跟着数据目录走。
+            DATA = DIR;
+            String cfgData = configValue("data");
+            if (cfgData != null) {
+                try {
+                    Path d = Paths.get(cfgData);
+                    Files.createDirectories(d);
+                    DATA = d;
+                } catch (Exception e) {
+                    log("⚠ 配置里的数据目录用不了（" + cfgData + "），这次仍写程序目录");
+                    DATA = DIR;
+                }
+            }
+
+            HOME = DATA.resolve("PCL主页.xaml");
+            INDEX = DATA.resolve("sessions.json");
+            PANEL = DATA.resolve("panel.html");
             TPL = DIR.resolve("panel.tpl.html");
             XAML_TPL = DIR.resolve("PCL主页.tpl.xaml");
+            if (!DATA.equals(DIR)) log("数据目录：" + DATA + "（config.ini 里指定，统计产物都写这儿）");
 
             // 刚克隆下来时只有模板，没有 PCL主页.xaml —— 从模板生成一份
             try {

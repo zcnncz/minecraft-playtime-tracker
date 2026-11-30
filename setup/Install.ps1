@@ -15,6 +15,7 @@ param(
     [object]$GameDir = @(),
     [object]$PclDir = @(),
     [object]$PclExe = @(),
+    [string]$DataDir = '',
     [switch]$ReplaceHome,
     [switch]$AutoRefresh,
     [switch]$RunOnce,
@@ -342,11 +343,15 @@ function Read-ExistingConfig {
     return $map
 }
 
-function Write-Config([string]$java, [string[]]$games, [string[]]$pcls) {
+function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]$data) {
     $lines = New-Object System.Collections.ArrayList
     [void]$lines.Add('# MC 时长统计 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。')
     [void]$lines.Add('# game= 和 pcl= 都可以写多行，一行一个目录，所有目录会一起统计。')
     [void]$lines.Add('java=' + $java)
+    if ($data -and ($data.TrimEnd('\') -ne $script:Root.TrimEnd('\'))) {
+        [void]$lines.Add('# 统计产物（sessions.json、面板、主页快照）写到这个目录；删掉这行就回到程序目录')
+        [void]$lines.Add('data=' + $data)
+    }
     foreach ($g in @($games)) {
         if ($g) { [void]$lines.Add('game=' + $g) }
     }
@@ -424,7 +429,7 @@ sh.Run """$pclExe""", 1, False
     }
 }
 
-function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string[]]$pclExes) {
+function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string[]]$pclExes, [string]$data) {
     $result = New-Object System.Collections.ArrayList
 
     if (-not $java -or -not (Test-Path -LiteralPath $java)) {
@@ -454,6 +459,33 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
         Log ('游戏目录：' + $game + '（' + (Get-InstCount $game) + ' 个实例）')
     }
 
+    # 数据目录：留空 = 跟程序放一起。换目录时把旧的会话索引带过去，历史不丢。
+    $dataDir = $script:Root
+    if ($data -and $data.Trim()) {
+        $dataDir = $data.Trim().TrimEnd('\')
+        if (-not (Test-Path -LiteralPath $dataDir)) {
+            try { [void](New-Item -ItemType Directory -Path $dataDir -Force) }
+            catch { return '数据目录建不出来：' + $dataDir }
+        }
+        if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) {
+            return '数据目录不是一个文件夹：' + $dataDir
+        }
+        if ($dataDir.TrimEnd('\') -ne $script:Root.TrimEnd('\')) {
+            Log ('数据目录：' + $dataDir)
+            $oldIdx = Join-Path $script:Root 'sessions.json'
+            $newIdx = Join-Path $dataDir 'sessions.json'
+            if ((Test-Path -LiteralPath $oldIdx) -and -not (Test-Path -LiteralPath $newIdx)) {
+                try {
+                    Copy-Item -LiteralPath $oldIdx -Destination $newIdx -Force
+                    Log '已把原来的会话索引复制过去（历史记录不会丢）'
+                    [void]$result.Add('旧会话索引已复制到新数据目录')
+                } catch { Log ('⚠ 复制旧索引失败：' + $_.Exception.Message) }
+            }
+        }
+    } else {
+        Log ('数据目录：' + $dataDir + '（跟程序放一起）')
+    }
+
     $backupDir = Join-Path $script:SetupDir '备份'
     if ($script:OptReplace -and $pcls.Count -gt 0) {
         foreach ($pcl in $pcls) {
@@ -470,7 +502,7 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
         }
     }
 
-    Write-Config $java $games $pcls
+    Write-Config $java $games $pcls $dataDir
 
     if ($script:OptRun -or $script:OptReplace) {
         Log '正在统计（第一次要解析全部日志，稍等几秒）…'
@@ -483,7 +515,7 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
             Log '⚠ 没指定 PCL 目录，跳过替换主页'
             [void]$result.Add('未接入 PCL（没找到 PCL 目录）')
         } else {
-            $src = Join-Path $script:Root 'PCL主页.xaml'
+            $src = Join-Path $dataDir 'PCL主页.xaml'
             if (Test-Path -LiteralPath $src) {
                 foreach ($pcl in $pcls) {
                     $dst = Join-Path $pcl 'Custom.xaml'
@@ -519,7 +551,7 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
 
     if ($script:OptDesk) {
         $desk = [Environment]::GetFolderPath('Desktop')
-        $panel = Join-Path $script:Root 'panel.html'
+        $panel = Join-Path $dataDir 'panel.html'
         if ($desk -and (Test-Path -LiteralPath $panel)) {
             New-Shortcut (Join-Path $desk 'MC 时长面板.lnk') $panel $script:Root '' '完整统计面板'
             Log '桌面已创建「MC 时长面板」快捷方式'
@@ -561,7 +593,7 @@ function Show-Ui {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'MC 时长统计 · 安装'
-    $form.ClientSize = New-Object System.Drawing.Size(724, 772)
+    $form.ClientSize = New-Object System.Drawing.Size(724, 830)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
     $form.MaximizeBox = $false
@@ -680,16 +712,34 @@ function Show-Ui {
     $cbDesk.Size = New-Object System.Drawing.Size(660, 22)
     $gOpt.Controls.Add($cbDesk)
 
+    $gData = New-Group '统计数据放在哪（生成的 config.ini / sessions.json / 面板 / 主页快照都写这里）' 572 76
+    $tbData = New-Object System.Windows.Forms.TextBox
+    $tbData.Location = New-Object System.Drawing.Point(14, 24)
+    $tbData.Size = New-Object System.Drawing.Size(566, 24)
+    $tbData.Text = $script:Root
+    $gData.Controls.Add($tbData)
+    $btnData = New-Object System.Windows.Forms.Button
+    $btnData.Text = '浏览…'
+    $btnData.Location = New-Object System.Drawing.Point(590, 23)
+    $btnData.Size = New-Object System.Drawing.Size(74, 26)
+    $gData.Controls.Add($btnData)
+    $lblData = New-Object System.Windows.Forms.Label
+    $lblData.Location = New-Object System.Drawing.Point(16, 51)
+    $lblData.Size = New-Object System.Drawing.Size(660, 20)
+    $lblData.ForeColor = [System.Drawing.Color]::DimGray
+    $lblData.Text = '默认就是程序目录。想放到别处（比如会同步的网盘文件夹）就改这里，原来的会话索引会自动带过去。'
+    $gData.Controls.Add($lblData)
+
     $tip = New-Object System.Windows.Forms.Label
     $tip.Text = '列表里的每一行都可以勾选/取消，路径不对就「添加…」或选中后「删除」。Java 只在这里检测一次，之后启动统计不再重复扫描。'
-    $tip.Location = New-Object System.Drawing.Point(16, 570)
+    $tip.Location = New-Object System.Drawing.Point(16, 656)
     $tip.Size = New-Object System.Drawing.Size(694, 20)
     $tip.ForeColor = [System.Drawing.Color]::DimGray
     $form.Controls.Add($tip)
 
     $logBox = New-Object System.Windows.Forms.TextBox
-    $logBox.Location = New-Object System.Drawing.Point(16, 594)
-    $logBox.Size = New-Object System.Drawing.Size(694, 126)
+    $logBox.Location = New-Object System.Drawing.Point(16, 680)
+    $logBox.Size = New-Object System.Drawing.Size(694, 104)
     $logBox.Multiline = $true
     $logBox.ReadOnly = $true
     $logBox.ScrollBars = 'Vertical'
@@ -699,20 +749,20 @@ function Show-Ui {
 
     $btnRe = New-Object System.Windows.Forms.Button
     $btnRe.Text = '重新检测'
-    $btnRe.Location = New-Object System.Drawing.Point(16, 728)
+    $btnRe.Location = New-Object System.Drawing.Point(16, 792)
     $btnRe.Size = New-Object System.Drawing.Size(96, 30)
     $form.Controls.Add($btnRe)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = '开始安装'
-    $btnOk.Location = New-Object System.Drawing.Point(506, 728)
+    $btnOk.Location = New-Object System.Drawing.Point(506, 792)
     $btnOk.Size = New-Object System.Drawing.Size(110, 30)
     $form.Controls.Add($btnOk)
     $form.AcceptButton = $btnOk
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = '取消'
-    $btnCancel.Location = New-Object System.Drawing.Point(626, 728)
+    $btnCancel.Location = New-Object System.Drawing.Point(626, 792)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
     $form.Controls.Add($btnCancel)
     $form.CancelButton = $btnCancel
@@ -863,6 +913,15 @@ function Show-Ui {
         }
     })
 
+    $btnData.Add_Click({
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = '选一个文件夹存统计产物（sessions.json、面板、主页快照）'
+        if ($dlg.ShowDialog() -eq 'OK') {
+            $tbData.Text = $dlg.SelectedPath
+            $lblData.Text = '已改到别的文件夹；原来程序目录里的 sessions.json 会自动复制过去，历史不会丢。'
+        }
+    })
+
     $btnCancel.Add_Click({ $form.Close() })
 
     $btnOk.Add_Click({
@@ -887,8 +946,10 @@ function Show-Ui {
         } else {
             $summary += 'PCL 目录：不使用'
         }
+        $data = $tbData.Text.Trim()
         $summary += '替换主页：' + $(if ($script:OptReplace) { '是' } else { '否' })
         $summary += '启动 PCL 时刷新：' + $(if ($script:OptAuto) { '是' } else { '否' })
+        $summary += '统计产物目录：' + $(if ($data) { $data } else { $script:Root + '（跟程序放一起）' })
         $summary += ''
         $summary += '确认按这个装？'
         $r = [System.Windows.Forms.MessageBox]::Show(($summary -join "`r`n"), '最后确认', 'OKCancel', 'Question')
@@ -898,7 +959,7 @@ function Show-Ui {
         $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
         try {
             $exes = @($pcls | ForEach-Object { $script:PclExeMap[$_] })
-            $msg = Invoke-Install $java $games $pcls $exes
+            $msg = Invoke-Install $java $games $pcls $exes $data
         } catch {
             $msg = '出错了：' + $_.Exception.Message
             Log $msg
@@ -957,7 +1018,7 @@ if ($Apply) {
         }
     }
 
-    $msg = Invoke-Install $j $games $pcls $exes
+    $msg = Invoke-Install $j $games $pcls $exes $DataDir
     Write-Host $msg
     if ($msg -like '*无效*' -or $msg -like '*没有*' -or $msg -like '*太旧*') { exit 1 }
     exit 0
