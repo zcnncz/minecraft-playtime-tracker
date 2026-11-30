@@ -9,10 +9,10 @@
 ## 特点
 
 - **零常驻**：只有一个短命进程，算完就走，完成后台干净
-- **只用系统 Java**：要求 Java 11+，不需要 Node、Python 或任何额外运行时
+- **只用系统 Java**：要求 Java 17 或更高，不需要 Node、Python 或任何额外运行时
 - **数据全在本地**：读的是 `versions/<实例>/logs/*.log.gz` 和 `saves/<存档>/stats/*.json`
 - **删掉的实例仍留史**：会话索引留了底，实例删了总榜上还在（标注已移除）
-- **换电脑能跑**：目录靠自动识别，不写死盘符和用户名
+- **换电脑能跑**：路径全部自动识别，不写死盘符和用户名
 
 ## 会显示什么
 
@@ -29,16 +29,28 @@ PCL 主页上三张卡：
 ## 环境要求
 
 - Windows
-- **Java 11 或更高**（玩 MC 的电脑基本都有；`javaw` 在 PATH 里就行）
-- PCL2（需要支持 XAML 自定义主页的版本）
+- **Java 17 或更高**（玩 MC 的电脑基本都有；`javaw` 在 PATH 里就行）
+- PCL2（需要支持 XAML 自定义主页的版本）—— 可选，不装 PCL 也能生成面板
 
-## 用法
+> 只用 PCL 自带下载的 Java 8 的人，得另外装一个 17/21 来跑统计。安装器里点「下载 Java 21」会打开下载页；Java 8 专用兼容版以后再单独出。
+
+## 安装
 
 1. 把本目录下载 / 克隆到任意位置
-2. 双击 `refresh.vbs` —— 第一次会全量扫日志（约 3~5 秒），生成 `PCL主页.xaml`、`panel.html`、`sessions.json`
-3. 打开 PCL → 设置 → 个性化 → 自定义主页 → 类型选「读取本地文件」→ 选本目录的 `PCL主页.xaml`
-4. 切回主页，左上角就是「游戏时长」卡片
-5. 以后想更新：主页上点【更新统计】→ 等 1~2 秒 → 点【刷新主页】
+2. 双击 **`setup\安装.vbs`**
+3. 安装器自动检测 Java、游戏目录、PCL 目录，**每一项都可以改**（点「浏览…」或直接改路径）
+4. 勾选项（默认已勾「把统计卡片写进 PCL 主页」和「装完立刻统计一次」）
+5. 点「开始安装」，最后会再确认一次路径，确认才写入
+
+安装器做四件事：写 `config.ini`、备份原来的 `Custom.xaml`、跑一次统计、把主页接进 PCL。
+环境只在安装时检测一次，之后 `refresh.vbs` 直接读配置，不再重复扫描。
+
+## 日常使用
+
+- **更新统计**：PCL 主页点【更新统计】→ 等 1~2 秒 → 点【刷新主页】
+- **打开完整面板**：主页点【打开完整面板】，或双击本目录的 `panel.html`
+- **改路径**：直接编辑 `config.ini`（UTF-8），或重新跑一次安装器
+- **打开 PCL 时自动刷新**：安装时勾了那一项，桌面会多一个「PCL（含时长统计）」快捷方式，从它启动就是「先刷新再开游戏」，主页一打开就是新数字
 
 > 为什么要两步：PCL 的「打开文件」事件不等程序跑完，所以「算完」和「让 PCL 重读」只能分开点。
 
@@ -46,30 +58,28 @@ PCL 主页上三张卡：
 
 | 文件 | 作用 |
 |---|---|
+| `setup\安装.vbs` | 双击开始安装（隐藏控制台，调起安装界面） |
+| `setup\Install.ps1` | 安装器本体：检测环境、界面、写配置 |
+| `config.ini` | 安装器生成的配置：Java、游戏目录、PCL 目录、选项 |
 | `refresh.vbs` | 静默启动器（UTF-16LE 编码，别用 UTF-8 另存） |
 | `refresh.jar` | 分析程序，扫日志 → 算数字 → 写主页和面板 |
 | `Refresh.java` | 源码，想改逻辑时用 |
 | `PCL主页.tpl.xaml` | 主页模板（不会被修改；首次运行会据此生成 `PCL主页.xaml`） |
 | `panel.tpl.html` | 面板模板 |
-| `说明.txt` | 更详细的中文说明 |
 | `PCL主页.xaml` | 生成物，每次更新都会重写（已在 `.gitignore` 里） |
 | `panel.html` | 生成物，完整面板 |
 | `sessions.json` | 会话索引，约 25KB，记录每次游戏的起止；删了会重新扫日志 |
-| `pcl-path.txt` | 自动生成，记住上次找到的 PCL 目录；删了会自动重新找 |
+| `启动PCL.vbs` | 可选：先刷新统计再启动 PCL（安装时勾选才生成） |
 
-## 它是怎么找到 PCL 和 Minecraft 的
+## 它是怎么找到 Minecraft 的
 
-第一步找 PCL 数据目录（含 `Setup.ini` 的那个），依次尝试：
+安装时检测一次，结果写进 `config.ini`，之后直接读：
 
-1. 读本目录的 `pcl-path.txt`（上次成功的记录），失效就静默跳过
-2. **扫快捷方式**：桌面、公共桌面、开始菜单程序、任务栏固定项（递归进子文件夹），
-   读 `.lnk` 的目标 exe，只认名字带 PCL / Plain Craft 的，再按
-   「exe 同目录有 Setup.ini → 下级子目录有 → 上一级有」推出数据目录
-3. 从本目录往上数三级，逐个子目录找 `Setup.ini`
-4. 常见位置：桌面 `PCL` / `PCL2`、`AppData\Roaming\PCL`
+1. **Java**：本目录 `javaw.exe` → `JAVA_HOME` → 系统 PATH → PCL 自己的 Java 清单（`%APPDATA%\PCL\config.json`）→ 扫常见安装位置 → 游戏目录的 `runtime`
+2. **PCL 数据目录**：读桌面 / 公共桌面 / 开始菜单 / 任务栏的快捷方式，取 `.lnk` 的目标 exe，再按「exe 同目录有 Setup.ini → 下级子目录有 → 上一级有」推出
+3. **游戏目录**：从 PCL 的 `Setup.ini` 读 `LaunchFolderSelect`（支持 `$.minecraft\` 这种相对写法），也找 `.minecraft` 常见位置。**不依赖 PCL**，手动指到任意 `.minecraft` 都能用
 
-第二步从 `Setup.ini` 推 `.minecraft`：读 `LaunchFolderSelect`，例如 `$.minecraft\`，
-`$` 表示「PCL 数据目录的上一层」，展开成真实路径；写绝对路径就直接用。
+配置里的路径失效时（JDK 升级、目录被挪走），`refresh.vbs` 会自动回退到现场检测，不用重装。
 
 ## 数字是怎么算的
 
@@ -83,17 +93,23 @@ PCL 主页上三张卡：
 主页和面板都是「上次点更新时的快照」，不会自动跳数字。XAML 是静态文本，PCL 只负责渲染，
 不会自己读日志算时间。
 
+## 回退 / 卸载
+
+- **恢复原来的主页**：安装时会把原 `Custom.xaml` 备份到 `setup\备份\Custom_<时间>.xaml`，覆盖回去即可
+- **取消自动刷新**：删掉 `启动PCL.vbs` 和桌面那个「PCL（含时长统计）」快捷方式
+- **彻底卸载**：删掉整个文件夹（不改注册表、不装服务、不留其他东西）
+
 ## 已知限制
 
-- **需要 Java 11+**。用 PCL 内置下载的 Java 8 跑不起来（class 版本不兼容），这是当前最大的兼容性缺口
+- **需要 Java 17+**。用 PCL 内置下载的 Java 8 跑不起来（class 版本不兼容），Java 8 兼容版后续单独提供
 - **暂不支持 PCL 社区版（PCLCE）**，它的配置格式是 JSON 而不是 `Setup.ini`
 - 只支持 Windows
-- 失败时（找不到 PCL 目录）目前是静默退出，需要看控制台或手动排查
+- 没装 PCL 时只能看 `panel.html`，主页卡片接不进去
 
 ## 重新编译
 
 ```bat
-javac -encoding UTF-8 --release 11 -d . Refresh.java
+javac -encoding UTF-8 --release 17 -d . Refresh.java
 jar --create --file refresh.jar --main-class Refresh Refresh.class "Refresh$InstRow.class" "Refresh$InstStat.class" "Refresh$Json.class" "Refresh$Save.class" "Refresh$SaveRow.class" "Refresh$Sess.class" "Refresh$Stat.class"
 del *.class
 ```

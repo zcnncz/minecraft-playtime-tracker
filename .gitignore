@@ -2,8 +2,13 @@
 PCL主页.xaml
 panel.html
 sessions.json
-pcl-path.txt
 refresh.log
+启动PCL.vbs
+config.ini
+
+# 安装器产生的东西
+setup/备份/
+setup/install.log
 
 # 本地备份
 _备份/

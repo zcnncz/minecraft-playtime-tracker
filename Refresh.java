@@ -33,7 +33,8 @@ public class Refresh {
     static final String X1 = "<!-- ===== 统计卡片 结束 ===== -->";
 
     static Path DIR, HOME, INDEX, PANEL, TPL, XAML_TPL, PCL_CUSTOM, PCL_DIR;
-    static Path CLI_PCL_DIR;   // --pcl 传入的 PCL 数据目录（由 refresh.vbs 从快捷方式反推）
+    static Path CLI_PCL_DIR;   // --pcl 传入的 PCL 数据目录
+    static Path CLI_MC_DIR;    // --mc  传入的游戏根目录（.minecraft），不依赖 PCL
     static PrintStream out;
 
     // ================= 入口 =================
@@ -69,20 +70,22 @@ public class Refresh {
                 }
             } catch (Exception ignore) { }
 
-            // 可选参数：--pcl "<PCL 数据目录>"，由 refresh.vbs 解析快捷方式后传进来
+            // 可选参数：--pcl "<PCL 数据目录>"、--mc "<游戏根目录>"（安装器或 refresh.vbs 传进来）
             for (int i = 0; i < args.length; i++) {
                 if ("--pcl".equals(args[i]) && i + 1 < args.length) {
                     try { CLI_PCL_DIR = Paths.get(args[++i]); } catch (Exception ignore) { }
+                } else if ("--mc".equals(args[i]) && i + 1 < args.length) {
+                    try { CLI_MC_DIR = Paths.get(args[++i]); } catch (Exception ignore) { }
                 }
             }
 
+            // 找不到 PCL 也能跑：只更新面板，不碰主页（没有 PCL 的人照样能看统计）
             PCL_CUSTOM = pclCustomPath();
             if (PCL_CUSTOM == null) {
-                log("✗ 找不到 PCL 的 Custom.xaml");
-                System.exit(1);
-                return;
+                log("· 没找到 PCL 的主页文件，本次只生成面板，不动主页");
+            } else {
+                PCL_DIR = PCL_CUSTOM.getParent();
             }
-            PCL_DIR = PCL_CUSTOM.getParent();
 
             run(t0);
         } catch (Exception e) {
@@ -95,41 +98,28 @@ public class Refresh {
     static void log(String s) { out.println(s); }
 
     // ================= 定位 PCL / Minecraft 根目录 =================
-    /** 把这次找到的 PCL 目录记下来，下次直接读。写不进去也不影响主流程。 */
-    static void rememberPclDir(Path cacheFile, Path pclDir) {
-        try {
-            Files.writeString(cacheFile, pclDir.toString() + "\r\n", UTF8);
-        } catch (Exception ignore) { }
-    }
-
     static Path pclCustomPath() {
-        Path cacheFile = DIR.resolve("pcl-path.txt");
-
-        // 0) 命令行指定（refresh.vbs 从桌面/开始菜单/任务栏的快捷方式反推出来的）。
-        //    校验不过就静默忽略，继续往下走。
+        // 0) 命令行指定（安装器或 refresh.vbs 传进来的）。校验不过就静默忽略
         if (CLI_PCL_DIR != null) {
             try {
                 if (Files.isDirectory(CLI_PCL_DIR) && Files.exists(CLI_PCL_DIR.resolve("Setup.ini"))) {
-                    rememberPclDir(cacheFile, CLI_PCL_DIR);
-                    log("PCL 目录：" + CLI_PCL_DIR + "（来自快捷方式）");
+                    log("PCL 目录：" + CLI_PCL_DIR + "（命令行指定）");
                     return CLI_PCL_DIR.resolve("Custom.xaml");
                 }
             } catch (Exception ignore) { }
         }
 
-        // 1) 上次记住的 PCL 目录。文件不在、读不了、路径已失效 —— 一律静默跳过，不报错
-        try {
-            if (Files.isRegularFile(cacheFile)) {
-                String t = firstLine(Files.readString(cacheFile, UTF8));
-                if (!t.isEmpty()) {
-                    Path dir = Paths.get(t);
-                    if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) {
-                        log("PCL 目录：" + dir + "（沿用上次记录）");
-                        return dir.resolve("Custom.xaml");
-                    }
+        // 1) 安装器写下的 config.ini（唯一缓存，不再有 pcl-path.txt）
+        String cfg = configValue("pcl");
+        if (cfg != null) {
+            try {
+                Path dir = Paths.get(cfg);
+                if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) {
+                    log("PCL 目录：" + dir + "（安装时记录）");
+                    return dir.resolve("Custom.xaml");
                 }
-            }
-        } catch (Exception ignore) { }
+            } catch (Exception ignore) { }
+        }
 
         // 2) 在脚本上一级 / 上两级 / 上三级目录里扫，找带 Setup.ini 的 PCL 文件夹
         Path fallback = null;
@@ -157,7 +147,7 @@ public class Refresh {
         }
         Path chosen = found != null ? found : fallback;
         if (chosen != null) {
-            rememberPclDir(cacheFile, chosen);
+            log("PCL 目录：" + chosen + "（就近扫到）");
             return chosen.resolve("Custom.xaml");
         }
 
@@ -166,19 +156,35 @@ public class Refresh {
         if (home == null) home = System.getProperty("user.home");
         for (String rel : new String[]{"Desktop\\PCL", "Desktop\\PCL2", "AppData\\Roaming\\PCL"}) {
             Path dir = Paths.get(home, rel);
-            if (Files.isDirectory(dir)) {
-                rememberPclDir(cacheFile, dir);
+            if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) {
+                log("PCL 目录：" + dir + "（常见位置）");
                 return dir.resolve("Custom.xaml");
             }
         }
-        return Paths.get(home, "Desktop", "PCL", "Custom.xaml");
+        // 找不到就认了，不瞎猜一个不存在的路径
+        return null;
     }
 
     static Path mcRoot() {
+        // 0) 命令行 --mc（安装器传的），其次是 config.ini 里的 game。
+        //    这两条都不依赖 PCL —— 没有 PCL、或 PCL 装在别处都能用。
+        if (CLI_MC_DIR != null && Files.isDirectory(CLI_MC_DIR.resolve("versions"))) return CLI_MC_DIR;
+        String cfgGame = configValue("game");
+        if (cfgGame != null) {
+            try {
+                Path g = Paths.get(cfgGame);
+                if (Files.isDirectory(g.resolve("versions"))) {
+                    log("游戏目录：" + g + "（安装时记录）");
+                    return g;
+                }
+            } catch (Exception ignore) { }
+        }
+
         // 1) Setup.ini 里的 LaunchFolderSelect
+        if (PCL_DIR == null) return null;
         try {
             Path ini = PCL_DIR.resolve("Setup.ini");
-            String txt = Files.readString(ini, UTF8);
+            String txt = readText(ini);
             Matcher m = Pattern.compile("(?m)^\\s*LaunchFolderSelect\\s*[:=]\\s*\"?([^\\r\\n\"]+)\"?").matcher(txt);
             if (m.find()) {
                 String p = m.group(1).trim().replaceAll("\\\\+$", "");
@@ -235,12 +241,6 @@ public class Refresh {
                 .replace(">", "&gt;").replace("\"", "&quot;");
     }
 
-    static String firstLine(String s) {
-        int i = s.indexOf('\n');
-        String t = (i >= 0 ? s.substring(0, i) : s);
-        return t.replace("\r", "").trim();
-    }
-
     static List<Path> listDirs(Path base) {
         if (base == null || !Files.isDirectory(base)) return new ArrayList<>();
         try (Stream<Path> s = Files.list(base)) {
@@ -253,8 +253,37 @@ public class Refresh {
         }
     }
 
+    /** 读 UTF-8 文本（自动吃掉 BOM）；读不了返回 null。故意不用 Files.readString，兼容 Java 8。 */
     static String readText(Path p) {
-        try { return Files.readString(p, UTF8); } catch (Exception e) { return null; }
+        try {
+            byte[] b = Files.readAllBytes(p);
+            int off = (b.length >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) ? 3 : 0;
+            return new String(b, off, b.length - off, UTF8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 写 UTF-8 文本（不用 Files.writeString，兼容 Java 8）。 */
+    static void writeText(Path p, String s) throws IOException {
+        Files.write(p, s.getBytes(UTF8));
+    }
+
+    /** 读安装器写的 config.ini 里的 key=value；没有该键返回 null。 */
+    static String configValue(String key) {
+        Path cfg = DIR.resolve("config.ini");
+        if (!Files.isRegularFile(cfg)) return null;
+        String txt = readText(cfg);
+        if (txt == null) return null;
+        for (String line : txt.split("\\r?\\n")) {
+            int i = line.indexOf('=');
+            if (i <= 0) continue;
+            if (line.substring(0, i).trim().equalsIgnoreCase(key)) {
+                String v = line.substring(i + 1).trim();
+                return v.isEmpty() ? null : v;
+            }
+        }
+        return null;
     }
 
     // ================= 会话日志解析 =================
@@ -347,7 +376,7 @@ public class Refresh {
         }
         b.append("],\"updated\":").append(jstr(Instant.now().toString())).append('}');
         try {
-            Files.writeString(INDEX, b.toString(), UTF8);
+            writeText(INDEX, b.toString());
         } catch (Exception e) {
             log("⚠ 索引写入失败：" + e.getMessage());
         }
@@ -505,7 +534,7 @@ public class Refresh {
             try {
                 Path lp = logDir.resolve("latest.log");
                 if (Files.exists(lp)) {
-                    String txt = Files.readString(lp, UTF8);
+                    String txt = readText(lp);
                     int[] t = parseTimes(txt);
                     int sec = sessionSec(t == null ? null : t[0], t == null ? null : t[1]);
                     if (sec > 0) {
@@ -615,7 +644,7 @@ public class Refresh {
 
         writeHomepage(st);
         writePanel(st);
-        log("主页：" + HOME + "（已同步到 " + PCL_CUSTOM + "）");
+        log("主页：" + HOME + (PCL_CUSTOM == null ? "（未接入 PCL）" : "（已同步到 " + PCL_CUSTOM + "）"));
         log("面板：" + PANEL);
         log(String.format(Locale.ROOT, "用时 %.1f 秒", (System.currentTimeMillis() - t0) / 1000.0));
     }
@@ -752,15 +781,19 @@ public class Refresh {
                 + buildInstCard(st) + "\n" + buildSaveCard(st) + "\n" + X1;
         String outText = t.substring(0, a) + block + t.substring(b + X1.length());
         try {
-            Files.writeString(HOME, outText, UTF8);
+            writeText(HOME, outText);
         } catch (Exception e) {
             log("⚠ 主页写入失败：" + e.getMessage());
+            return;
+        }
+        if (PCL_CUSTOM == null) {
+            log("· 没有 PCL，主页只写在本目录，未同步");
             return;
         }
         try {
             Path tmp = Paths.get(PCL_CUSTOM.toString() + ".tmp");
             Files.createDirectories(PCL_CUSTOM.getParent());
-            Files.writeString(tmp, outText, UTF8);
+            writeText(tmp, outText);
             try {
                 Files.move(tmp, PCL_CUSTOM, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (Exception e) {
@@ -862,7 +895,7 @@ public class Refresh {
                 .replace("{{UPDATED}}", esc(updated));
 
         try {
-            Files.writeString(PANEL, html, UTF8);
+            writeText(PANEL, html);
         } catch (Exception e) {
             log("⚠ 面板写入失败：" + e.getMessage());
         }
