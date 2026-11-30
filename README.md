@@ -4,6 +4,8 @@
 
 纯静态分析：点一下按钮，扫一遍本地日志，**1 秒内跑完自己退出**。没有常驻进程、不开端口、不联网、不写注册表。
 
+**[⬇ 下载最新安装包](https://github.com/zcnncz/minecraft-playtime-tracker/releases/latest)** · 解压后双击 `安装.vbs`
+
 ---
 
 ## 特点
