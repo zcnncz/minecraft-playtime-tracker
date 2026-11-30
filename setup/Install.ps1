@@ -26,7 +26,16 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
-$script:Root = Split-Path -Parent $PSScriptRoot
+# 程序目录（refresh.jar / config.ini / 统计产物 都放这儿）。两种布局都认：
+#   新布局：根\ 安装.vbs + 根\Install.ps1，程序在 根\setup\  → Root = 根\setup
+#   旧布局：根\setup\安装.vbs + 根\setup\Install.ps1，程序在 根\ → Root = 根
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'setup\refresh.jar')) {
+    $script:Root = Join-Path $PSScriptRoot 'setup'
+} elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'refresh.jar')) {
+    $script:Root = $PSScriptRoot
+} else {
+    $script:Root = Split-Path -Parent $PSScriptRoot
+}
 if (-not $script:Root) { $script:Root = (Get-Location).Path }
 $script:SetupDir = $PSScriptRoot
 $script:LogBox = $null
@@ -455,7 +464,7 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
                 if (-not $leaf) { $leaf = 'PCL' }
                 $bak = Join-Path $backupDir ('Custom_' + $leaf + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.xaml')
                 Copy-Item -LiteralPath $custom -Destination $bak -Force
-                Log ('已备份原主页 → setup\备份\' + (Split-Path -Leaf $bak))
+                Log ('已备份原主页 → 备份\' + (Split-Path -Leaf $bak))
                 [void]$result.Add('原主页已备份（' + $leaf + '）')
             }
         }
@@ -646,7 +655,7 @@ function Show-Ui {
 
     $gOpt = New-Group '安装选项' 446 116
     $cbReplace = New-Object System.Windows.Forms.CheckBox
-    $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到 setup\备份）'
+    $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到「备份」文件夹）'
     $cbReplace.Location = New-Object System.Drawing.Point(16, 22)
     $cbReplace.Size = New-Object System.Drawing.Size(660, 22)
     $cbReplace.Checked = $true
