@@ -1,0 +1,112 @@
+MC 时长统计（Java 版）
+======================
+
+这是一套「点一下按钮，扫一遍日志，把数字写进 PCL 主页」的工具。
+没有常驻进程、不开端口、不联网，跑完 1 秒内自己退出。
+用你电脑上本来就有的 Java 跑，不需要 Node 或别的运行时。整个目录不到 120KB。
+
+
+文件清单
+--------
+PCL主页.xaml     主页母版（统计卡片带标记，会被自动覆盖，别手改 <-- 标记之间的内容）
+refresh.jar      分析程序，约 23KB
+refresh.vbs      静默启动器（UTF-16LE 编码，别用 UTF-8 另存，会报语法错）
+Refresh.java     源码，想改逻辑或重新编译时用
+panel.tpl.html   面板网页的模板
+panel.html       生成的完整面板（双击可看，不联网）
+sessions.json    会话索引，约 25KB。记录每次游戏的起止，可备份可删
+pcl-path.txt     自动生成。记住上次找到的 PCL 目录，删了下次会自动重新找
+
+
+怎么接到 PCL 上
+--------------
+1. 打开 PCL → 设置 → 个性化 → 自定义主页
+2. 类型选「读取本地文件」
+3. 文件选：D:\yx\mc\time\2\PCL主页.xaml
+4. 切回主页，左上角就是「游戏时长」卡片
+
+卡片上三个按钮：
+  更新统计     → 后台静默跑 refresh.vbs，重算全部数字（约 1 秒，无窗口）
+  刷新主页     → 让 PCL 重新读一次文件，数字当场变化
+  打开完整面板 → 打开 panel.html（热力图 / 每实例 / 每存档 / 最近 60 天）
+
+点【更新统计】后等 1~2 秒再点【刷新主页】。PCL 的「打开文件」事件不等程序跑完，
+所以这两步没法合成一个按钮——先算完，再让 PCL 重读。
+
+
+运行时要求
+----------
+Windows + Java 11 或更高。这台机器上已经装了 JDK 25 / 21，不用再装。
+refresh.vbs 会按顺序找 javaw：本目录 → JAVA_HOME → 系统 PATH → 扫常见安装目录，
+全都没找到才会弹窗提示。
+
+
+目录是怎么找的
+--------------
+第一步找 PCL 数据目录，refresh.vbs 和 refresh.jar 分工合作：
+
+refresh.vbs 先找（找到就通过 --pcl 参数告诉 jar）：
+
+  1. 读本目录的 pcl-path.txt（上次成功的记录）。文件不在、读不了、路径失效，
+     一律静默跳过，不弹窗不报错。
+
+  2. 扫快捷方式，从 .lnk 的目标路径反推。会看这几个地方，并且递归进子文件夹：
+     桌面、公共桌面、开始菜单 → 程序、任务栏固定项。
+     只有目标 exe 的名字里带 PCL / Plain Craft 才算数，然后看它跟 Setup.ini 的关系：
+       · exe 同目录有 Setup.ini      → 就是数据目录（便携布局）
+       · exe 目录的下级有 Setup.ini  → 例如 exe 在 D:\mc、数据在 D:\mc\PCL（本机就是这种）
+       · 上一级有 Setup.ini          → 取上一级
+     这一步不依赖工具放在哪，PCL 换盘、换文件夹都还能找到。
+
+refresh.jar 再兜底（vbs 没给、或给的路径校验不过时）：
+  ① --pcl 参数  ② pcl-path.txt  ③ 从本目录往上数三级扫 Setup.ini
+  ④ 常见位置：桌面 PCL / PCL2、AppData\Roaming\PCL
+  ⑤ 都没有就按桌面 PCL 猜一个（多半会失败，会提示）
+
+找到之后把目录写进 pcl-path.txt，下次直接读，省掉扫描。
+换电脑或挪了位置，第一次会自己重找一遍再把新路径记下来。
+快捷方式被删了也不要紧，只要 pcl-path.txt 还在，就还认得路。
+
+第二步从 PCL 的 Setup.ini 推 .minecraft：
+  读 LaunchFolderSelect 那一行，例如 $.minecraft\
+  带 $ 前缀表示「PCL 数据目录的上一层」，展开成 盘符:\...\.minecraft
+  存的是绝对路径就直接用；读不到就试 PCL 目录旁边的 .minecraft。
+
+
+拷到别的电脑
+------------
+把整个文件夹拷过去（PCL主页.xaml、refresh.jar、refresh.vbs、panel.tpl.html），
+再把 PCL 的自定义主页指向它。脚本会自己找目录，不写死盘符。
+pcl-path.txt 和 sessions.json 可以一起拷（保留历史），也可以不拷（重新生成）。
+对方需要有 Java；没有的话装一个 Java 21 即可。
+
+
+数字是怎么算的
+--------------
+总时长 / 每天    各实例 logs 下的 .log.gz，一个文件一次游戏，取首尾时间戳相减。
+                 日期取文件名里的日期；latest.log 里还没归档的那次也现算进去。
+                 注意：会话时长含加载、挂机时间，会比「真在玩」略高。
+每实例时长       该实例所有会话之和（跟存档统计口径不同，主页取两者较大值）。
+每存档时长       存档自带 stats/<uuid>.json 里的 play_time，是游戏自己记的，精确。
+                 但只有累计，没有「哪天玩了多久」——日志里没有存档标识，拿不到。
+删掉的实例       只要 sessions.json 里留过记录，总榜仍显示它的时长。
+
+主页和面板都是「上次点更新时的快照」，不会自动跳数字。
+想让数字常新，就得有人触发那次运行：点按钮、开机跑一次、或者包一层启动器。
+XAML 是静态文本，PCL 只会照着渲染，不会自己读日志算时间——这一点绕不过去。
+
+
+重新编译（改过 Refresh.java 之后）
+--------------------------------
+cd /d/yx/mc/time/2
+"C:\Program Files\Microsoft\jdk-25.0.2.10-hotspot\bin\javac.exe" -encoding UTF-8 --release 11 -d . Refresh.java
+"C:\Program Files\Microsoft\jdk-25.0.2.10-hotspot\bin\jar.exe" --create --file refresh.jar --main-class Refresh Refresh.class "Refresh$InstRow.class" "Refresh$InstStat.class" "Refresh$Json.class" "Refresh$Save.class" "Refresh$SaveRow.class" "Refresh$Sess.class" "Refresh$Stat.class"
+del *.class
+
+注意里面带 $ 的类名必须加引号，否则命令行会把它当变量。
+
+
+不想用了
+--------
+PCL 设置里把主页类型切回「预设」即可（Custom.xaml 会保留，随时能切回来）。
+想彻底清掉，把文件夹删了就行，不写注册表、不留后台。

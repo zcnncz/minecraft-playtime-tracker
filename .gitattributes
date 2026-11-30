@@ -1,0 +1,6 @@
+# refresh.vbs 是 UTF-16LE（带 BOM）编码，WSH 依赖这个编码读中文。
+# 声明成 binary，避免任何换行/编码转换把它弄坏。
+*.vbs binary
+
+# 二进制产物
+*.jar binary

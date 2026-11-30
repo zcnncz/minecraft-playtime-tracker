@@ -1,0 +1,13 @@
+# 生成物 / 本机数据 —— 克隆下来后会自动重新生成
+PCL主页.xaml
+panel.html
+sessions.json
+pcl-path.txt
+refresh.log
+
+# 本地备份
+_备份/
+
+# 编译中间产物
+*.class
+*.jar.bak

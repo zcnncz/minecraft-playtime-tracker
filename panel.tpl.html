@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>MC 时长面板</title>
+<style>
+:root{--ink:#1c2530;--dim:#7b8794;--line:#e3e8ee;--bg:#f6f8fa;--card:#fff;--accent:#2f7fd8;--bar:#7fb2e5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:24px 18px 60px}
+h1{font-size:15px;font-weight:400;color:var(--dim);margin:0 0 14px}
+.hero{background:linear-gradient(135deg,#2f7fd8,#4aa3df);color:#fff;border-radius:14px;padding:22px 24px;margin-bottom:16px}
+.hero .big{font-size:38px;font-weight:700;letter-spacing:.5px}
+.hero .sub{opacity:.9;font-size:13px;margin-top:4px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card .k{font-size:12px;color:var(--dim)}
+.card .v{font-size:18px;font-weight:700;margin-top:2px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+h2{font-size:14px;margin:0 0 12px;font-weight:700}
+table{width:100%;border-collapse:collapse}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}
+th{color:var(--dim);font-weight:400;font-size:12px}
+tr:last-child td{border-bottom:0}
+.num{text-align:right;white-space:nowrap}
+.dim{color:var(--dim)}
+.tiny{font-size:11px}
+.dayrow{display:grid;grid-template-columns:88px 1fr auto;gap:10px;align-items:center;margin-top:8px}
+.dayrow .b{background:#eef2f7;border-radius:4px;height:8px;display:block;overflow:hidden}
+.dayrow .b i{display:block;height:100%;background:var(--bar);border-radius:4px}
+.heat{display:flex;gap:3px}
+.wk{display:flex;flex-direction:column;gap:3px}
+.cell{width:11px;height:11px;border-radius:2px;background:#eceff3;display:block}
+.l1{background:#cfe3f6}.l2{background:#9cc6ea}.l3{background:#5da3dd}.l4{background:#2f7fd8}
+footer{color:var(--dim);font-size:12px;text-align:center;margin-top:20px;line-height:1.9}
+</style></head><body><div class="wrap">
+<h1>MC 时长 · 静态分析面板</h1>
+<div class="hero"><div class="big">{{TOTAL}}</div><div class="sub">共 {{SESSIONS}} 次启动 · 覆盖 {{DAYCOUNT}} 天{{FIRST}} · 折合 {{GAMEDAYS}} 个游戏日</div></div>
+<div class="cards">
+<div class="card"><div class="k">今天</div><div class="v">{{TODAY}}</div></div>
+<div class="card"><div class="k">昨天</div><div class="v">{{YESTERDAY}}</div></div>
+<div class="card"><div class="k">近 7 天</div><div class="v">{{WEEK7}}</div></div>
+<div class="card"><div class="k">近 30 天</div><div class="v">{{WEEK30}}</div></div>
+</div>
+<section><h2>最近 90 天</h2><div class="heat">{{HEAT}}</div>
+<div class="tiny dim" style="margin-top:8px">色深 = 当天玩得久；鼠标悬停看具体时长</div></section>
+<section><h2>各整合包</h2><table><tr><th>实例</th><th class="num">时长</th><th class="num">最近</th></tr>{{INST}}</table></section>
+<section><h2>各存档</h2><table><tr><th>世界</th><th>所在实例</th><th class="num">时长</th><th class="num">最近</th></tr>{{SAVE}}</table></section>
+<section><h2>最近 60 天明细</h2>{{DAYS}}</section>
+<footer>数据来自 Minecraft 会话日志（logs/*.log.gz）与存档统计（stats/*.json）<br>会话时长含加载与挂机时间 · 更新于 {{UPDATED}}<br>会话索引：sessions.json · 此页面为静态快照，点主页【更新统计】后重新生成</footer>
+</div></body></html>
