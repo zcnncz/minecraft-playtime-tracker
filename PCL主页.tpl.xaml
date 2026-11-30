@@ -30,8 +30,5 @@
         <local:MyListItem Margin="-5,2,-5,8" Logo="pack://application:,,,/images/Blocks/CommandBlock.png"
                           Title="中文 Minecraft Wiki" Info="官方中文百科"
                           EventType="打开网页" EventData="https://zh.minecraft.wiki/" Type="Clickable" />
-        <local:MyListItem Margin="-5,2,-5,8" Logo="pack://application:,,,/images/Blocks/RedstoneBlock.png"
-                          Title="MC 时长面板" Info="日历热力图 / 每实例 / 每存档明细"
-                          EventType="打开文件" EventData="D:\yx\mc\time\2\panel.html" Type="Clickable" />
     </StackPanel>
 </local:MyCard>
