@@ -12,9 +12,9 @@
 #>
 param(
     [string]$JavaPath = '',
-    [string]$GameDir = '',
-    [string]$PclDir = '',
-    [string]$PclExe = '',
+    [object]$GameDir = @(),
+    [object]$PclDir = @(),
+    [object]$PclExe = @(),
     [switch]$ReplaceHome,
     [switch]$AutoRefresh,
     [switch]$RunOnce,
@@ -333,35 +333,39 @@ function Read-ExistingConfig {
     return $map
 }
 
-function Write-Config([string]$java, [string]$game, [string]$pcl) {
-    $lines = @(
-        '# MC 时长统计 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。',
-        ('java=' + $java),
-        ('game=' + $game),
-        ('pcl=' + $pcl),
-        ('replaceHome=' + [int]$script:OptReplace),
-        ('autoRefresh=' + [int]$script:OptAuto),
-        ('installedAt=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')),
-        'installer=1'
-    )
+function Write-Config([string]$java, [string[]]$games, [string[]]$pcls) {
+    $lines = New-Object System.Collections.ArrayList
+    [void]$lines.Add('# MC 时长统计 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。')
+    [void]$lines.Add('# game= 和 pcl= 都可以写多行，一行一个目录，所有目录会一起统计。')
+    [void]$lines.Add('java=' + $java)
+    foreach ($g in @($games)) {
+        if ($g) { [void]$lines.Add('game=' + $g) }
+    }
+    foreach ($p in @($pcls)) {
+        if ($p) { [void]$lines.Add('pcl=' + $p) }
+    }
+    [void]$lines.Add('replaceHome=' + [int]$script:OptReplace)
+    [void]$lines.Add('autoRefresh=' + [int]$script:OptAuto)
+    [void]$lines.Add('installedAt=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+    [void]$lines.Add('installer=1')
     $path = Join-Path $script:Root 'config.ini'
     $enc = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($path, ($lines -join "`r`n") + "`r`n", $enc)
-    Log '配置已写入 config.ini'
+    Log ('配置已写入 config.ini（' + @($games).Count + ' 个游戏目录，' + @($pcls).Count + ' 个 PCL）')
 }
 
-function Invoke-Refresh([string]$java, [string]$game, [string]$pcl) {
+function Invoke-Refresh([string]$java, [string[]]$games, [string[]]$pcls) {
     $jar = Join-Path $script:Root 'refresh.jar'
     if (-not (Test-Path -LiteralPath $jar)) { return '找不到 refresh.jar' }
     $exe = $java -replace '(?i)javaw\.exe$', 'java.exe'
     if (-not (Test-Path -LiteralPath $exe)) { $exe = $java }
-    $args = '-Dfile.encoding=UTF-8 -jar "' + $jar + '"'
-    if ($game) { $args += ' --mc "' + $game + '"' }
-    if ($pcl) { $args += ' --pcl "' + $pcl + '"' }
+    $argLine = '-Dfile.encoding=UTF-8 -jar "' + $jar + '"'
+    foreach ($g in @($games)) { if ($g) { $argLine += ' --mc "' + $g + '"' } }
+    foreach ($p in @($pcls)) { if ($p) { $argLine += ' --pcl "' + $p + '"' } }
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $exe
-        $psi.Arguments = $args
+        $psi.Arguments = $argLine
         $psi.WorkingDirectory = $script:Root
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
@@ -411,7 +415,7 @@ sh.Run """$pclExe""", 1, False
     }
 }
 
-function Invoke-Install([string]$java, [string]$game, [string]$pcl, [string]$pclExe) {
+function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string[]]$pclExes) {
     $result = New-Object System.Collections.ArrayList
 
     if (-not $java -or -not (Test-Path -LiteralPath $java)) {
@@ -422,50 +426,62 @@ function Invoke-Install([string]$java, [string]$game, [string]$pcl, [string]$pcl
         return ('这个 Java 是 ' + $maj + '，太旧了。统计程序要求 Java 17 或更高。' + "`r`n" +
                 'PCL 里「设置 → Java」可以下载一个 17/21，再来装一次。')
     }
-    if (-not $game -or -not (Test-Path -LiteralPath $game)) {
-        return '游戏目录无效：' + $game
+
+    $games = @($games | Where-Object { $_ })
+    $pcls = @($pcls | Where-Object { $_ })
+    if ($games.Count -eq 0) { return '没有指定游戏目录' }
+
+    foreach ($game in $games) {
+        if (-not (Test-Path -LiteralPath $game)) { return '游戏目录无效：' + $game }
+        if (-not (Test-Path -LiteralPath (Join-Path $game 'versions'))) {
+            return '游戏目录里没有 versions 文件夹，请确认选的是 .minecraft 那一层：' + $game
+        }
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $game 'versions'))) {
-        return '游戏目录里没有 versions 文件夹，请确认选的是 .minecraft 那一层：' + $game
-    }
-    if ($pcl -and -not (Test-Path -LiteralPath (Join-Path $pcl 'Setup.ini'))) {
-        return 'PCL 目录里没有 Setup.ini：' + $pcl
+    foreach ($pcl in $pcls) {
+        if (-not (Test-Path -LiteralPath (Join-Path $pcl 'Setup.ini'))) { return 'PCL 目录里没有 Setup.ini：' + $pcl }
     }
 
-    $inst = Get-InstCount $game
-    Log ('游戏目录：' + $game + '（' + $inst + ' 个实例）')
+    foreach ($game in $games) {
+        Log ('游戏目录：' + $game + '（' + (Get-InstCount $game) + ' 个实例）')
+    }
 
     $backupDir = Join-Path $script:SetupDir '备份'
-    if ($script:OptReplace -and $pcl) {
-        $custom = Join-Path $pcl 'Custom.xaml'
-        if (Test-Path -LiteralPath $custom) {
-            if (-not (Test-Path -LiteralPath $backupDir)) { [void](New-Item -ItemType Directory -Path $backupDir -Force) }
-            $bak = Join-Path $backupDir ('Custom_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.xaml')
-            Copy-Item -LiteralPath $custom -Destination $bak -Force
-            Log ('已备份原主页 → setup\备份\' + (Split-Path -Leaf $bak))
-            [void]$result.Add('原 Custom.xaml 已备份')
+    if ($script:OptReplace -and $pcls.Count -gt 0) {
+        foreach ($pcl in $pcls) {
+            $custom = Join-Path $pcl 'Custom.xaml'
+            if (Test-Path -LiteralPath $custom) {
+                if (-not (Test-Path -LiteralPath $backupDir)) { [void](New-Item -ItemType Directory -Path $backupDir -Force) }
+                $leaf = Split-Path -Leaf $pcl
+                if (-not $leaf) { $leaf = 'PCL' }
+                $bak = Join-Path $backupDir ('Custom_' + $leaf + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.xaml')
+                Copy-Item -LiteralPath $custom -Destination $bak -Force
+                Log ('已备份原主页 → setup\备份\' + (Split-Path -Leaf $bak))
+                [void]$result.Add('原主页已备份（' + $leaf + '）')
+            }
         }
     }
 
-    Write-Config $java $game $pcl
+    Write-Config $java $games $pcls
 
     if ($script:OptRun -or $script:OptReplace) {
         Log '正在统计（第一次要解析全部日志，稍等几秒）…'
-        $out = Invoke-Refresh $java $game $pcl
+        $out = Invoke-Refresh $java $games $pcls
         foreach ($l in ($out -split "`r?`n")) { if ($l.Trim()) { Log ('  ' + $l.Trim()) } }
     }
 
     if ($script:OptReplace) {
-        if (-not $pcl) {
+        if ($pcls.Count -eq 0) {
             Log '⚠ 没指定 PCL 目录，跳过替换主页'
             [void]$result.Add('未接入 PCL（没找到 PCL 目录）')
         } else {
             $src = Join-Path $script:Root 'PCL主页.xaml'
-            $dst = Join-Path $pcl 'Custom.xaml'
             if (Test-Path -LiteralPath $src) {
-                Copy-Item -LiteralPath $src -Destination $dst -Force
-                Log ('主页已写入 ' + $dst)
-                [void]$result.Add('PCL 主页已替换')
+                foreach ($pcl in $pcls) {
+                    $dst = Join-Path $pcl 'Custom.xaml'
+                    Copy-Item -LiteralPath $src -Destination $dst -Force
+                    Log ('主页已写入 ' + $dst)
+                }
+                [void]$result.Add(('' + $pcls.Count + ' 个 PCL 的主页已替换'))
             } else {
                 Log '⚠ 还没有生成 PCL主页.xaml，跳过替换'
             }
@@ -473,8 +489,18 @@ function Invoke-Install([string]$java, [string]$game, [string]$pcl, [string]$pcl
     }
 
     if ($script:OptAuto) {
-        if ($pclExe) {
-            Write-LaunchVbs $pclExe
+        $exe = ''
+        foreach ($e in @($pclExes)) { if ($e -and (Test-Path -LiteralPath $e)) { $exe = $e; break } }
+        if (-not $exe) {
+            foreach ($pcl in $pcls) {
+                try {
+                    $f = @(Get-ChildItem -LiteralPath $pcl -Filter 'Plain Craft Launcher*.exe' -File -ErrorAction SilentlyContinue)
+                    if ($f.Count -gt 0) { $exe = $f[0].FullName; break }
+                } catch { }
+            }
+        }
+        if ($exe) {
+            Write-LaunchVbs $exe
             [void]$result.Add('已生成 启动PCL.vbs')
         } else {
             Log '⚠ 想做「打开 PCL 时自动刷新」，但不知道 PCL 主程序在哪，跳过这一步'
@@ -526,7 +552,7 @@ function Show-Ui {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'MC 时长统计 · 安装'
-    $form.ClientSize = New-Object System.Drawing.Size(724, 654)
+    $form.ClientSize = New-Object System.Drawing.Size(724, 772)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
     $form.MaximizeBox = $false
@@ -572,41 +598,55 @@ function Show-Ui {
     $lblJava.ForeColor = [System.Drawing.Color]::DimGray
     $gJava.Controls.Add($lblJava)
 
-    $gGame = New-Group 'Minecraft 游戏目录（.minecraft 那一层，不要求装 PCL）' 134 92
-    $tbGame = New-Object System.Windows.Forms.TextBox
-    $tbGame.Location = New-Object System.Drawing.Point(14, 26)
-    $tbGame.Size = New-Object System.Drawing.Size(566, 24)
-    $gGame.Controls.Add($tbGame)
-    $btnGame = New-Object System.Windows.Forms.Button
-    $btnGame.Text = '浏览…'
-    $btnGame.Location = New-Object System.Drawing.Point(590, 25)
-    $btnGame.Size = New-Object System.Drawing.Size(74, 26)
-    $gGame.Controls.Add($btnGame)
+    $gGame = New-Group 'Minecraft 游戏目录（.minecraft 那一层，可以放多个；不要求装 PCL）' 134 150
+    $lstGame = New-Object System.Windows.Forms.CheckedListBox
+    $lstGame.Location = New-Object System.Drawing.Point(14, 20)
+    $lstGame.Size = New-Object System.Drawing.Size(566, 100)
+    $lstGame.CheckOnClick = $true
+    $lstGame.HorizontalScrollbar = $true
+    $gGame.Controls.Add($lstGame)
+    $btnGameAdd = New-Object System.Windows.Forms.Button
+    $btnGameAdd.Text = '添加…'
+    $btnGameAdd.Location = New-Object System.Drawing.Point(590, 18)
+    $btnGameAdd.Size = New-Object System.Drawing.Size(90, 26)
+    $gGame.Controls.Add($btnGameAdd)
+    $btnGameDel = New-Object System.Windows.Forms.Button
+    $btnGameDel.Text = '删除'
+    $btnGameDel.Location = New-Object System.Drawing.Point(590, 48)
+    $btnGameDel.Size = New-Object System.Drawing.Size(90, 26)
+    $gGame.Controls.Add($btnGameDel)
     $lblGame = New-Object System.Windows.Forms.Label
-    $lblGame.Location = New-Object System.Drawing.Point(16, 58)
-    $lblGame.Size = New-Object System.Drawing.Size(660, 22)
+    $lblGame.Location = New-Object System.Drawing.Point(16, 124)
+    $lblGame.Size = New-Object System.Drawing.Size(660, 20)
     $lblGame.ForeColor = [System.Drawing.Color]::DimGray
     $gGame.Controls.Add($lblGame)
 
-    $gPcl = New-Group 'PCL 数据目录（可选，只影响「把主页接进去」）' 230 92
-    $tbPcl = New-Object System.Windows.Forms.TextBox
-    $tbPcl.Location = New-Object System.Drawing.Point(14, 26)
-    $tbPcl.Size = New-Object System.Drawing.Size(566, 24)
-    $gPcl.Controls.Add($tbPcl)
-    $btnPcl = New-Object System.Windows.Forms.Button
-    $btnPcl.Text = '浏览…'
-    $btnPcl.Location = New-Object System.Drawing.Point(590, 25)
-    $btnPcl.Size = New-Object System.Drawing.Size(74, 26)
-    $gPcl.Controls.Add($btnPcl)
+    $gPcl = New-Group 'PCL 数据目录（可选，可以放多个；每个都会写一份主页）' 290 150
+    $lstPcl = New-Object System.Windows.Forms.CheckedListBox
+    $lstPcl.Location = New-Object System.Drawing.Point(14, 20)
+    $lstPcl.Size = New-Object System.Drawing.Size(566, 100)
+    $lstPcl.CheckOnClick = $true
+    $lstPcl.HorizontalScrollbar = $true
+    $gPcl.Controls.Add($lstPcl)
+    $btnPclAdd = New-Object System.Windows.Forms.Button
+    $btnPclAdd.Text = '添加…'
+    $btnPclAdd.Location = New-Object System.Drawing.Point(590, 18)
+    $btnPclAdd.Size = New-Object System.Drawing.Size(90, 26)
+    $gPcl.Controls.Add($btnPclAdd)
+    $btnPclDel = New-Object System.Windows.Forms.Button
+    $btnPclDel.Text = '删除'
+    $btnPclDel.Location = New-Object System.Drawing.Point(590, 48)
+    $btnPclDel.Size = New-Object System.Drawing.Size(90, 26)
+    $gPcl.Controls.Add($btnPclDel)
     $lblPcl = New-Object System.Windows.Forms.Label
-    $lblPcl.Location = New-Object System.Drawing.Point(16, 58)
-    $lblPcl.Size = New-Object System.Drawing.Size(660, 22)
+    $lblPcl.Location = New-Object System.Drawing.Point(16, 124)
+    $lblPcl.Size = New-Object System.Drawing.Size(660, 20)
     $lblPcl.ForeColor = [System.Drawing.Color]::DimGray
     $gPcl.Controls.Add($lblPcl)
 
-    $gOpt = New-Group '安装选项' 326 116
+    $gOpt = New-Group '安装选项' 446 116
     $cbReplace = New-Object System.Windows.Forms.CheckBox
-    $cbReplace.Text = '把统计卡片写进 PCL 主页（原 Custom.xaml 自动备份到 setup\备份）'
+    $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到 setup\备份）'
     $cbReplace.Location = New-Object System.Drawing.Point(16, 22)
     $cbReplace.Size = New-Object System.Drawing.Size(660, 22)
     $cbReplace.Checked = $true
@@ -632,15 +672,15 @@ function Show-Ui {
     $gOpt.Controls.Add($cbDesk)
 
     $tip = New-Object System.Windows.Forms.Label
-    $tip.Text = '上面三项都可以直接改：路径不对就点「浏览」或手打。Java 只在这里检测一次，之后启动统计不再重复扫描。'
-    $tip.Location = New-Object System.Drawing.Point(16, 450)
+    $tip.Text = '列表里的每一行都可以勾选/取消，路径不对就「添加…」或选中后「删除」。Java 只在这里检测一次，之后启动统计不再重复扫描。'
+    $tip.Location = New-Object System.Drawing.Point(16, 570)
     $tip.Size = New-Object System.Drawing.Size(694, 20)
     $tip.ForeColor = [System.Drawing.Color]::DimGray
     $form.Controls.Add($tip)
 
     $logBox = New-Object System.Windows.Forms.TextBox
-    $logBox.Location = New-Object System.Drawing.Point(16, 474)
-    $logBox.Size = New-Object System.Drawing.Size(694, 130)
+    $logBox.Location = New-Object System.Drawing.Point(16, 594)
+    $logBox.Size = New-Object System.Drawing.Size(694, 126)
     $logBox.Multiline = $true
     $logBox.ReadOnly = $true
     $logBox.ScrollBars = 'Vertical'
@@ -650,26 +690,26 @@ function Show-Ui {
 
     $btnRe = New-Object System.Windows.Forms.Button
     $btnRe.Text = '重新检测'
-    $btnRe.Location = New-Object System.Drawing.Point(16, 614)
+    $btnRe.Location = New-Object System.Drawing.Point(16, 728)
     $btnRe.Size = New-Object System.Drawing.Size(96, 30)
     $form.Controls.Add($btnRe)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = '开始安装'
-    $btnOk.Location = New-Object System.Drawing.Point(506, 614)
+    $btnOk.Location = New-Object System.Drawing.Point(506, 728)
     $btnOk.Size = New-Object System.Drawing.Size(110, 30)
     $form.Controls.Add($btnOk)
     $form.AcceptButton = $btnOk
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = '取消'
-    $btnCancel.Location = New-Object System.Drawing.Point(626, 614)
+    $btnCancel.Location = New-Object System.Drawing.Point(626, 728)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
     $form.Controls.Add($btnCancel)
     $form.CancelButton = $btnCancel
 
     $script:JavaPaths = @{}
-    $script:PclExeFound = ''
+    $script:PclExeMap = @{}
 
     $detect = {
         $logBox.Clear()
@@ -696,27 +736,26 @@ function Show-Ui {
             Log '⚠ 没找到 Java'
         }
 
+        $lstGame.Items.Clear()
+        foreach ($g in $gameDirs) { [void]$lstGame.Items.Add($g, $true) }
         if ($gameDirs.Count -gt 0) {
-            $tbGame.Text = $gameDirs[0]
-            $lblGame.Text = ('检测到 ' + $gameDirs.Count + ' 个游戏目录，已填第一个（' + (Get-InstCount $gameDirs[0]) + ' 个实例）。')
-            Log ('游戏目录：' + $gameDirs[0] + '，' + (Get-InstCount $gameDirs[0]) + ' 个实例')
+            $lblGame.Text = ('检测到 ' + $gameDirs.Count + ' 个游戏目录，默认全勾上；不想统计的取消勾选即可。多个目录的数字会合并成一份。')
+            foreach ($g in $gameDirs) { Log ('游戏目录：' + $g + '，' + (Get-InstCount $g) + ' 个实例') }
         } else {
-            $lblGame.Text = '没自动找到游戏目录，点「浏览…」选到 .minecraft 那一层。'
+            $lblGame.Text = '没自动找到游戏目录，点「添加…」选到 .minecraft 那一层（可以加多个）。'
             Log '⚠ 没找到游戏目录'
         }
 
+        $lstPcl.Items.Clear()
+        $script:PclExeMap = @{}
+        foreach ($p in $pclDirs) {
+            [void]$lstPcl.Items.Add($p.Dir, $true)
+            if ($p.Exe) { $script:PclExeMap[$p.Dir] = [string]$p.Exe }
+            Log ('PCL：' + $p.Dir + '  exe=' + $p.Exe)
+        }
         if ($pclDirs.Count -gt 0) {
-            $tbPcl.Text = $pclDirs[0].Dir
-            $script:PclExeFound = [string]$pclDirs[0].Exe
-            $lblPcl.Text = ('检测到 ' + $pclDirs.Count + ' 个 PCL 目录，已填第一个。不装 PCL 也能统计，留空即可。')
-            Log ('PCL：' + $pclDirs[0].Dir)
-            if ($pclDirs.Count -gt 1) {
-                $cbPclPick = 0
-                Log ('另有 ' + ($pclDirs.Count - 1) + ' 个候选：' + (($pclDirs | Select-Object -Skip 1 | ForEach-Object { $_.Dir }) -join ' / '))
-            }
+            $lblPcl.Text = ('检测到 ' + $pclDirs.Count + ' 个 PCL 目录，默认全接上；每个 PCL 的主页都会写一份统计卡片。')
         } else {
-            $tbPcl.Text = ''
-            $script:PclExeFound = ''
             $lblPcl.Text = '没检测到 PCL（不影响统计，只是主页那张卡片接不进去）。'
             Log '· 没找到 PCL'
         }
@@ -731,8 +770,8 @@ function Show-Ui {
         & $detect
         [System.Windows.Forms.Application]::DoEvents()
         Write-Host ('SMOKE java=[' + $cbJava.Text + '] ' + $lblJava.Text)
-        Write-Host ('SMOKE game=[' + $tbGame.Text + '] ' + $lblGame.Text)
-        Write-Host ('SMOKE pcl=[' + $tbPcl.Text + '] ' + $lblPcl.Text)
+        Write-Host ('SMOKE game=' + $lstGame.CheckedItems.Count + ' 项 [' + (($lstGame.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblGame.Text)
+        Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
         Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbAuto.Checked + '/' + $cbRun.Checked + '/' + $cbDesk.Checked)
         $form.Close()
         return
@@ -760,32 +799,58 @@ function Show-Ui {
         }
     })
 
-    $btnGame.Add_Click({
+    $btnGameAdd.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
         $dlg.Description = '选择 .minecraft 文件夹（里面要有 versions）'
         if ($dlg.ShowDialog() -eq 'OK') {
-            $tbGame.Text = $dlg.SelectedPath
-            $n = Get-InstCount $dlg.SelectedPath
-            if ($n -gt 0) { $lblGame.Text = '这个目录里有 ' + $n + ' 个实例' } else { $lblGame.Text = '⚠ 这个目录里没有 versions，可能选错了一层' }
+            $p = $dlg.SelectedPath
+            $n = Get-InstCount $p
+            if ($n -le 0) {
+                $lblGame.Text = '⚠ 这个目录里没有 versions，可能选错了一层：' + $p
+                return
+            }
+            if (-not $lstGame.Items.Contains($p)) { [void]$lstGame.Items.Add($p, $true) }
+            $lblGame.Text = ('已加入 ' + $p + '（' + $n + ' 个实例）。现在共勾选 ' + $lstGame.CheckedItems.Count + ' 个目录。')
         }
     })
 
-    $btnPcl.Add_Click({
+    $btnGameDel.Add_Click({
+        $idx = $lstGame.SelectedIndex
+        if ($idx -ge 0) {
+            $lstGame.Items.RemoveAt($idx)
+            $lblGame.Text = ('已删除，还剩 ' + $lstGame.CheckedItems.Count + ' 个目录被勾选。')
+        } else {
+            $lblGame.Text = '先在列表里选中一行，再点「删除」。'
+        }
+    })
+
+    $btnPclAdd.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
         $dlg.Description = '选择 PCL 数据目录（里面要有 Setup.ini）'
         if ($dlg.ShowDialog() -eq 'OK') {
-            $tbPcl.Text = $dlg.SelectedPath
-            if (Test-Path -LiteralPath (Join-Path $dlg.SelectedPath 'Setup.ini')) {
-                $lblPcl.Text = '这个目录有 Setup.ini，可以用'
-                $exe = ''
-                try {
-                    $e = @(Get-ChildItem -LiteralPath $dlg.SelectedPath -Filter 'Plain Craft Launcher*.exe' -File -ErrorAction SilentlyContinue)
-                    if ($e.Count -gt 0) { $exe = $e[0].FullName }
-                } catch { }
-                $script:PclExeFound = $exe
-            } else {
-                $lblPcl.Text = '⚠ 这个目录里没有 Setup.ini，可能不是 PCL 的数据目录'
+            $p = $dlg.SelectedPath
+            if (-not (Test-Path -LiteralPath (Join-Path $p 'Setup.ini'))) {
+                $lblPcl.Text = '⚠ 这个目录里没有 Setup.ini，可能不是 PCL 的数据目录：' + $p
+                return
             }
+            if (-not $lstPcl.Items.Contains($p)) { [void]$lstPcl.Items.Add($p, $true) }
+            $exe = ''
+            try {
+                $e = @(Get-ChildItem -LiteralPath $p -Filter 'Plain Craft Launcher*.exe' -File -ErrorAction SilentlyContinue)
+                if ($e.Count -gt 0) { $exe = $e[0].FullName }
+            } catch { }
+            if ($exe) { $script:PclExeMap[$p] = $exe }
+            $lblPcl.Text = ('已加入 ' + $p + '。现在共 ' + $lstPcl.CheckedItems.Count + ' 个 PCL 会被接入。')
+        }
+    })
+
+    $btnPclDel.Add_Click({
+        $idx = $lstPcl.SelectedIndex
+        if ($idx -ge 0) {
+            $lstPcl.Items.RemoveAt($idx)
+            $lblPcl.Text = ('已删除，还剩 ' + $lstPcl.CheckedItems.Count + ' 个 PCL 会被接入。')
+        } else {
+            $lblPcl.Text = '先在列表里选中一行，再点「删除」。'
         }
     })
 
@@ -793,10 +858,10 @@ function Show-Ui {
 
     $btnOk.Add_Click({
         $java = $cbJava.Text.Trim()
-        $game = $tbGame.Text.Trim()
-        $pcl = $tbPcl.Text.Trim()
+        $games = @($lstGame.CheckedItems | ForEach-Object { [string]$_ })
+        $pcls = @($lstPcl.CheckedItems | ForEach-Object { [string]$_ })
         if (-not $java) { [void][System.Windows.Forms.MessageBox]::Show('请先指定 Java。', 'MC 时长统计'); return }
-        if (-not $game) { [void][System.Windows.Forms.MessageBox]::Show('请先指定游戏目录。', 'MC 时长统计'); return }
+        if ($games.Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show('请至少勾选一个游戏目录（点「添加…」也能加）。', 'MC 时长统计'); return }
 
         $script:OptReplace = $cbReplace.Checked
         $script:OptAuto = $cbAuto.Checked
@@ -805,8 +870,14 @@ function Show-Ui {
 
         $summary = @()
         $summary += 'Java：' + $java
-        $summary += '游戏目录：' + $game
-        $summary += 'PCL 目录：' + $(if ($pcl) { $pcl } else { '（不使用）' })
+        $summary += ('游戏目录（' + $games.Count + '）：')
+        foreach ($g in $games) { $summary += '  · ' + $g }
+        if ($pcls.Count -gt 0) {
+            $summary += ('PCL 目录（' + $pcls.Count + '）：')
+            foreach ($p in $pcls) { $summary += '  · ' + $p }
+        } else {
+            $summary += 'PCL 目录：不使用'
+        }
         $summary += '替换主页：' + $(if ($script:OptReplace) { '是' } else { '否' })
         $summary += '启动 PCL 时刷新：' + $(if ($script:OptAuto) { '是' } else { '否' })
         $summary += ''
@@ -817,7 +888,8 @@ function Show-Ui {
         $btnOk.Enabled = $false
         $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
         try {
-            $msg = Invoke-Install $java $game $pcl $script:PclExeFound
+            $exes = @($pcls | ForEach-Object { $script:PclExeMap[$_] })
+            $msg = Invoke-Install $java $games $pcls $exes
         } catch {
             $msg = '出错了：' + $_.Exception.Message
             Log $msg
@@ -849,14 +921,34 @@ if ($Apply) {
     $script:OptDesk = [bool]$DesktopShortcut
 
     $j = $JavaPath
-    if (-not $j) {
+    # -GameDir / -PclDir 都支持用分号写多个，也支持数组
+    $games = @()
+    foreach ($g in @($GameDir)) {
+        foreach ($x in ([string]$g -split ';')) {
+            if ($x.Trim()) { $games += $x.Trim().TrimEnd('\') }
+        }
+    }
+    $pcls = @()
+    foreach ($p in @($PclDir)) {
+        foreach ($x in ([string]$p -split ';')) {
+            if ($x.Trim()) { $pcls += $x.Trim().TrimEnd('\') }
+        }
+    }
+    $exes = @($PclExe)
+
+    if (-not $j -or $games.Count -eq 0) {
         $pclDirs = @(Find-PclDirs)
         $gameDirs = @(Find-GameDirs -PclDirs @($pclDirs | ForEach-Object { $_.Dir }))
         $javaList = @(Find-JavaCandidates -GameDirs $gameDirs)
-        if ($javaList.Count -gt 0) { $j = $javaList[0].Path }
-        if (-not $GameDir -and $gameDirs.Count -gt 0) { $GameDir = $gameDirs[0] }
+        if (-not $j -and $javaList.Count -gt 0) { $j = $javaList[0].Path }
+        if ($games.Count -eq 0) { $games = @($gameDirs) }
+        if (@($PclDir).Count -eq 0 -and $pcls.Count -eq 0) {
+            $pcls = @($pclDirs | ForEach-Object { $_.Dir })
+            $exes = @($pclDirs | ForEach-Object { $_.Exe })
+        }
     }
-    $msg = Invoke-Install $j $GameDir $PclDir $PclExe
+
+    $msg = Invoke-Install $j $games $pcls $exes
     Write-Host $msg
     if ($msg -like '*无效*' -or $msg -like '*没有*' -or $msg -like '*太旧*') { exit 1 }
     exit 0

@@ -32,9 +32,14 @@ public class Refresh {
     static final String X0 = "<!-- ===== 统计卡片 开始（自动生成，改这里会被覆盖） ===== -->";
     static final String X1 = "<!-- ===== 统计卡片 结束 ===== -->";
 
-    static Path DIR, HOME, INDEX, PANEL, TPL, XAML_TPL, PCL_CUSTOM, PCL_DIR;
-    static Path CLI_PCL_DIR;   // --pcl 传入的 PCL 数据目录
-    static Path CLI_MC_DIR;    // --mc  传入的游戏根目录（.minecraft），不依赖 PCL
+    static Path DIR, HOME, INDEX, PANEL, TPL, XAML_TPL;
+    static final List<Path> CLI_PCL_DIRS = new ArrayList<>();   // --pcl（可重复多次）
+    static final List<Path> CLI_MC_DIRS = new ArrayList<>();    // --mc （可重复多次）
+    static final List<Path> PCL_DIRS = new ArrayList<>();       // 接入的所有 PCL 数据目录
+    static List<Path> PCL_CUSTOMS = new ArrayList<>();          // 要写入的 Custom.xaml（每个 PCL 一份）
+    static final List<Path> ROOTS = new ArrayList<>();          // 所有游戏根目录（.minecraft）
+    static final Map<String, String> ROOT_ALIAS = new LinkedHashMap<>();  // 根目录 key -> 短名
+    static final Set<String> DUP_INST = new HashSet<>();        // 跨目录重名的实例名
     static PrintStream out;
 
     // ================= 入口 =================
@@ -70,21 +75,19 @@ public class Refresh {
                 }
             } catch (Exception ignore) { }
 
-            // 可选参数：--pcl "<PCL 数据目录>"、--mc "<游戏根目录>"（安装器或 refresh.vbs 传进来）
+            // 可选参数：--pcl "<PCL 数据目录>"、--mc "<游戏根目录>"，两个都可以给多次
             for (int i = 0; i < args.length; i++) {
                 if ("--pcl".equals(args[i]) && i + 1 < args.length) {
-                    try { CLI_PCL_DIR = Paths.get(args[++i]); } catch (Exception ignore) { }
+                    try { CLI_PCL_DIRS.add(Paths.get(args[++i])); } catch (Exception ignore) { }
                 } else if ("--mc".equals(args[i]) && i + 1 < args.length) {
-                    try { CLI_MC_DIR = Paths.get(args[++i]); } catch (Exception ignore) { }
+                    try { CLI_MC_DIRS.add(Paths.get(args[++i])); } catch (Exception ignore) { }
                 }
             }
 
             // 找不到 PCL 也能跑：只更新面板，不碰主页（没有 PCL 的人照样能看统计）
-            PCL_CUSTOM = pclCustomPath();
-            if (PCL_CUSTOM == null) {
+            PCL_CUSTOMS = pclCustomPaths();
+            if (PCL_CUSTOMS.isEmpty()) {
                 log("· 没找到 PCL 的主页文件，本次只生成面板，不动主页");
-            } else {
-                PCL_DIR = PCL_CUSTOM.getParent();
             }
 
             run(t0);
@@ -98,117 +101,179 @@ public class Refresh {
     static void log(String s) { out.println(s); }
 
     // ================= 定位 PCL / Minecraft 根目录 =================
-    static Path pclCustomPath() {
+    /** 所有要写入的 PCL 主页文件（Custom.xaml）；顺带把 PCL_DIRS 填好。 */
+    static List<Path> pclCustomPaths() {
+        List<Path> res = new ArrayList<>();
+
         // 0) 命令行指定（安装器或 refresh.vbs 传进来的）。校验不过就静默忽略
-        if (CLI_PCL_DIR != null) {
-            try {
-                if (Files.isDirectory(CLI_PCL_DIR) && Files.exists(CLI_PCL_DIR.resolve("Setup.ini"))) {
-                    log("PCL 目录：" + CLI_PCL_DIR + "（命令行指定）");
-                    return CLI_PCL_DIR.resolve("Custom.xaml");
-                }
-            } catch (Exception ignore) { }
+        for (Path p : CLI_PCL_DIRS) addPclDir(p, "命令行指定");
+
+        // 1) 安装器写下的 config.ini：pcl= 可以写多行
+        for (String s : configValues("pcl")) {
+            try { addPclDir(Paths.get(s), "安装时记录"); } catch (Exception ignore) { }
         }
 
-        // 1) 安装器写下的 config.ini（唯一缓存，不再有 pcl-path.txt）
-        String cfg = configValue("pcl");
-        if (cfg != null) {
-            try {
-                Path dir = Paths.get(cfg);
-                if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) {
-                    log("PCL 目录：" + dir + "（安装时记录）");
-                    return dir.resolve("Custom.xaml");
+        // 2) 没配置才就地扫：脚本上级目录里带 Setup.ini 的都算，扫出几个接几个
+        if (PCL_DIRS.isEmpty()) {
+            List<Path> bases = new ArrayList<>();
+            Path up = DIR.getParent();
+            for (int i = 0; i < 3 && up != null; i++) { bases.add(up); up = up.getParent(); }
+
+            List<Path> withExe = new ArrayList<>(), plain = new ArrayList<>();
+            for (Path base : bases) {
+                for (Path d : listDirs(base)) {
+                    if (!Files.exists(d.resolve("Setup.ini"))) continue;
+                    if (containsPath(withExe, d) || containsPath(plain, d)) continue;
+                    boolean hasExe = false;
+                    try (Stream<Path> f = Files.list(d)) {
+                        hasExe = f.anyMatch(p -> p.getFileName().toString().matches("(?i)^Plain Craft Launcher.*\\.exe$"));
+                    } catch (Exception ignore) { }
+                    (hasExe ? withExe : plain).add(d);
                 }
-            } catch (Exception ignore) { }
-        }
+            }
+            for (Path d : (withExe.isEmpty() ? plain : withExe)) addPclDir(d, "就近扫到");
 
-        // 2) 在脚本上一级 / 上两级 / 上三级目录里扫，找带 Setup.ini 的 PCL 文件夹
-        Path fallback = null;
-        List<Path> bases = new ArrayList<>();
-        if (DIR.getParent() != null) bases.add(DIR.getParent());
-        if (DIR.getParent() != null && DIR.getParent().getParent() != null) bases.add(DIR.getParent().getParent());
-        if (DIR.getParent() != null && DIR.getParent().getParent() != null
-                && DIR.getParent().getParent().getParent() != null) bases.add(DIR.getParent().getParent().getParent());
-
-        Path found = null;
-        outer:
-        for (Path base : bases) {
-            for (Path d : listDirs(base)) {
-                if (!Files.exists(d.resolve("Setup.ini"))) continue;
-                boolean hasExe = false;
-                try (Stream<Path> f = Files.list(d)) {
-                    hasExe = f.anyMatch(p -> {
-                        String n = p.getFileName().toString();
-                        return n.matches("(?i)^Plain Craft Launcher.*\\.exe$");
-                    });
-                } catch (Exception ignore) { }
-                if (hasExe) { found = d; break outer; }   // 程序目录（Setup.ini 同放）
-                if (fallback == null) fallback = d;        // PCL 数据目录
+            // 3) 常见位置
+            if (PCL_DIRS.isEmpty()) {
+                String home = System.getenv("USERPROFILE");
+                if (home == null) home = System.getProperty("user.home");
+                for (String rel : new String[]{"Desktop\\PCL", "Desktop\\PCL2", "AppData\\Roaming\\PCL"}) {
+                    Path dir = Paths.get(home, rel);
+                    if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) addPclDir(dir, "常见位置");
+                }
             }
         }
-        Path chosen = found != null ? found : fallback;
-        if (chosen != null) {
-            log("PCL 目录：" + chosen + "（就近扫到）");
-            return chosen.resolve("Custom.xaml");
-        }
 
-        // 3) 常见位置
-        String home = System.getenv("USERPROFILE");
-        if (home == null) home = System.getProperty("user.home");
-        for (String rel : new String[]{"Desktop\\PCL", "Desktop\\PCL2", "AppData\\Roaming\\PCL"}) {
-            Path dir = Paths.get(home, rel);
-            if (Files.isDirectory(dir) && Files.exists(dir.resolve("Setup.ini"))) {
-                log("PCL 目录：" + dir + "（常见位置）");
-                return dir.resolve("Custom.xaml");
-            }
-        }
-        // 找不到就认了，不瞎猜一个不存在的路径
-        return null;
+        for (Path d : PCL_DIRS) res.add(d.resolve("Custom.xaml"));
+        return res;
     }
 
-    static Path mcRoot() {
-        // 0) 命令行 --mc（安装器传的），其次是 config.ini 里的 game。
-        //    这两条都不依赖 PCL —— 没有 PCL、或 PCL 装在别处都能用。
-        if (CLI_MC_DIR != null && Files.isDirectory(CLI_MC_DIR.resolve("versions"))) return CLI_MC_DIR;
-        String cfgGame = configValue("game");
-        if (cfgGame != null) {
-            try {
-                Path g = Paths.get(cfgGame);
-                if (Files.isDirectory(g.resolve("versions"))) {
-                    log("游戏目录：" + g + "（安装时记录）");
-                    return g;
-                }
-            } catch (Exception ignore) { }
-        }
-
-        // 1) Setup.ini 里的 LaunchFolderSelect
-        if (PCL_DIR == null) return null;
+    /** 校验并登记一个 PCL 目录；传的是程序目录（Setup.ini 在子目录里）也认。 */
+    static void addPclDir(Path dir, String why) {
+        if (dir == null) return;
         try {
-            Path ini = PCL_DIR.resolve("Setup.ini");
-            String txt = readText(ini);
+            if (!Files.isDirectory(dir)) return;
+            Path real = dir;
+            if (!Files.exists(real.resolve("Setup.ini"))) {
+                Path alt = null;
+                for (Path sub : listDirs(real)) {
+                    if (Files.exists(sub.resolve("Setup.ini"))) { alt = sub; break; }
+                }
+                if (alt == null) return;
+                real = alt;
+            }
+            if (containsPath(PCL_DIRS, real)) return;
+            log("PCL 目录：" + real + "（" + why + "）");
+            PCL_DIRS.add(real);
+        } catch (Exception ignore) { }
+    }
+
+    static boolean containsPath(List<Path> list, Path p) {
+        String k = rootKey(p);
+        for (Path e : list) if (rootKey(e).equals(k)) return true;
+        return false;
+    }
+
+    /** 收集所有游戏根目录：--mc 优先，其次 config 的 game=，都没有才从 PCL 推。 */
+    static List<Path> mcRoots() {
+        for (Path p : CLI_MC_DIRS) addRoot(p, "命令行指定");
+        for (String s : configValues("game")) {
+            try { addRoot(Paths.get(s), "安装时记录"); } catch (Exception ignore) { }
+        }
+        // 一条都没配上（或配的都失效了）才去问 PCL
+        if (ROOTS.isEmpty()) {
+            for (Path pcl : PCL_DIRS) {
+                String who = pcl.getFileName() == null ? "PCL" : pcl.getFileName().toString();
+                Path g = gameFromPcl(pcl);
+                if (g != null) addRoot(g, who + " 的启动目录");
+                Path sibling = pcl.getParent() == null ? null : pcl.getParent().resolve(".minecraft");
+                if (sibling != null && Files.isDirectory(sibling)) addRoot(sibling, who + " 旁边的 .minecraft");
+            }
+        }
+        return ROOTS;
+    }
+
+    static void addRoot(Path p, String why) {
+        if (p == null) return;
+        try {
+            if (!Files.isDirectory(p.resolve("versions"))) return;
+            if (containsPath(ROOTS, p)) return;
+            ROOTS.add(p);
+            log("游戏目录：" + p + "（" + why + "）");
+        } catch (Exception ignore) { }
+    }
+
+    /** 从某个 PCL 的 Setup.ini 读出它正在用的 .minecraft。 */
+    static Path gameFromPcl(Path pcl) {
+        try {
+            String txt = readText(pcl.resolve("Setup.ini"));
+            if (txt == null) return null;
             Matcher m = Pattern.compile("(?m)^\\s*LaunchFolderSelect\\s*[:=]\\s*\"?([^\\r\\n\"]+)\"?").matcher(txt);
-            if (m.find()) {
-                String p = m.group(1).trim().replaceAll("\\\\+$", "");
-                if (!p.isEmpty()) {
-                    Path cand;
-                    if (p.charAt(0) == '$') {
-                        // PCL 的 "$.minecraft" 相对写法，相对于 PCL 数据目录的上一层
-                        Path base = PCL_DIR.getParent();
-                        cand = base.resolve(p.substring(1).replaceFirst("^[\\\\/]+", ""));
-                    } else {
-                        cand = Paths.get(p);
-                    }
-                    if (Files.exists(cand)) return cand;
-                }
+            if (!m.find()) return null;
+            String p = m.group(1).trim().replaceAll("\\\\+$", "");
+            if (p.isEmpty()) return null;
+            Path cand;
+            if (p.charAt(0) == '$') {
+                // PCL 的 "$.minecraft" 相对写法，相对于 PCL 数据目录的上一层
+                Path base = pcl.getParent();
+                if (base == null) return null;
+                cand = base.resolve(p.substring(1).replaceFirst("^[\\\\/]+", ""));
+            } else {
+                cand = Paths.get(p);
             }
-        } catch (Exception ignore) { }
-
-        // 2) 兜底：PCL 数据目录旁边的 .minecraft
-        try {
-            Path g = PCL_DIR.getParent().resolve(".minecraft");
-            if (Files.isDirectory(g)) return g;
-        } catch (Exception ignore) { }
-        return null;
+            return Files.exists(cand) ? cand : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
+
+    /** 根目录的稳定标识：绝对路径小写。索引里靠它区分「同名实例属于哪个目录」。 */
+    static String rootKey(Path p) {
+        return p.toAbsolutePath().normalize().toString().toLowerCase(Locale.ROOT);
+    }
+
+    /** 给每个游戏目录起个短名，界面上用来区分（重名自动加序号）。 */
+    static void buildAliases() {
+        ROOT_ALIAS.clear();
+        Set<String> used = new HashSet<>();
+        for (Path r : ROOTS) {
+            String base = baseLabel(r);
+            String label = base;
+            int n = 1;
+            while (used.contains(label.toLowerCase(Locale.ROOT))) label = base + "(" + (++n) + ")";
+            used.add(label.toLowerCase(Locale.ROOT));
+            ROOT_ALIAS.put(rootKey(r), label);
+        }
+    }
+
+    static String baseLabel(Path root) {
+        String name = root.getFileName() == null ? "Minecraft" : root.getFileName().toString();
+        if (name.startsWith(".") && root.getParent() != null && root.getParent().getFileName() != null) {
+            name = root.getParent().getFileName().toString();   // .minecraft → 上一层目录名
+        }
+        return name.isEmpty() ? "Minecraft" : name;
+    }
+
+    /** 实例显示名：只有一个目录就原样；多个目录且重名时前面加目录短名。 */
+    static String instLabel(String rk, String name) {
+        String base = name == null ? "" : name;
+        if (ROOTS.size() <= 1) return base;
+        if (DUP_INST.contains(base)) return ROOT_ALIAS.getOrDefault(rk, "?") + " · " + base;
+        return base;
+    }
+
+    /** 汇总表的复合键 = 目录 key + '|' + 实例名。 */
+    static String rootOfKey(String k) {
+        int i = k.lastIndexOf('|');
+        return i < 0 ? "" : k.substring(0, i);
+    }
+
+    static String instOfKey(String k) {
+        int i = k.lastIndexOf('|');
+        return i < 0 ? k : k.substring(i + 1);
+    }
+
+    static String keyLabel(String k) { return instLabel(rootOfKey(k), instOfKey(k)); }
 
     // ================= 小工具 =================
     static String pad(long n) { return (n < 10 ? "0" : "") + n; }
@@ -269,21 +334,29 @@ public class Refresh {
         Files.write(p, s.getBytes(UTF8));
     }
 
-    /** 读安装器写的 config.ini 里的 key=value；没有该键返回 null。 */
-    static String configValue(String key) {
+    /** 读 config.ini 里某个键的所有值（同一个键可以重复多行，用来写多个目录）。 */
+    static List<String> configValues(String key) {
+        List<String> res = new ArrayList<>();
         Path cfg = DIR.resolve("config.ini");
-        if (!Files.isRegularFile(cfg)) return null;
+        if (!Files.isRegularFile(cfg)) return res;
         String txt = readText(cfg);
-        if (txt == null) return null;
+        if (txt == null) return res;
         for (String line : txt.split("\\r?\\n")) {
+            if (line.trim().startsWith("#")) continue;
             int i = line.indexOf('=');
             if (i <= 0) continue;
             if (line.substring(0, i).trim().equalsIgnoreCase(key)) {
                 String v = line.substring(i + 1).trim();
-                return v.isEmpty() ? null : v;
+                if (!v.isEmpty() && !res.contains(v)) res.add(v);
             }
         }
-        return null;
+        return res;
+    }
+
+    /** 只取第一个值（给只关心单个值的地方用）。 */
+    static String configValue(String key) {
+        List<String> v = configValues(key);
+        return v.isEmpty() ? null : v.get(0);
     }
 
     // ================= 会话日志解析 =================
@@ -316,9 +389,14 @@ public class Refresh {
     // ================= 索引 =================
     static class Sess {
         String i, f, d;
+        String r;          // 所属游戏目录的 key（rootKey）；旧索引没有这一项，加载后补上
         Integer s, e;
         int sec;
         boolean live;
+    }
+
+    static String sessKey(Sess s) {
+        return (s.r == null ? "" : s.r) + "|" + s.i + "|" + s.f;
     }
 
     static List<Sess> loadIndex() {
@@ -337,6 +415,7 @@ public class Refresh {
                         s.i = str(m.get("i"));
                         s.f = str(m.get("f"));
                         s.d = str(m.get("d"));
+                        s.r = str(m.get("r"));
                         s.s = m.get("s") == null ? null : (int) Math.round(num(m.get("s")));
                         s.e = m.get("e") == null ? null : (int) Math.round(num(m.get("e")));
                         s.sec = (int) Math.round(num(m.get("sec")));
@@ -361,13 +440,14 @@ public class Refresh {
 
     static void saveIndex(List<Sess> sessions) {
         StringBuilder b = new StringBuilder();
-        b.append("{\"version\":1,\"sessions\":[");
+        b.append("{\"version\":2,\"sessions\":[");
         for (int k = 0; k < sessions.size(); k++) {
             Sess s = sessions.get(k);
             if (k > 0) b.append(',');
             b.append("{\"i\":").append(jstr(s.i))
                     .append(",\"f\":").append(jstr(s.f))
                     .append(",\"d\":").append(jstr(s.d))
+                    .append(",\"r\":").append(jstr(s.r))
                     .append(",\"s\":").append(s.s == null ? "null" : s.s)
                     .append(",\"e\":").append(s.e == null ? "null" : s.e)
                     .append(",\"sec\":").append(s.sec);
@@ -403,7 +483,7 @@ public class Refresh {
 
     // ================= 扫描 =================
     static class Save { String name; int sec; String last = ""; }
-    static class InstStat { String name; List<Save> saves = new ArrayList<>(); }
+    static class InstStat { String name, root; List<Save> saves = new ArrayList<>(); }
 
     static int worldTicks(Path worldDir) {
         Path stats = worldDir.resolve("stats");
@@ -452,12 +532,12 @@ public class Refresh {
     }
 
     // ================= 汇总结构 =================
-    static class InstRow { String name; double sec, stat; String last = ""; }
-    static class SaveRow { String inst, name, last = ""; double sec; }
+    static class InstRow { String name, root; double sec, stat; String last = ""; }
+    static class SaveRow { String inst, root, name, last = ""; double sec; }
 
     static class Stat {
         double totalSess, totalStat, week7, week30, today, yesterday;
-        int dayCount, sessions;
+        int dayCount, sessions, rootCount;
         String firstDay = "", lastDay = "";
         List<InstRow> instRows = new ArrayList<>();
         List<SaveRow> saveRows = new ArrayList<>();
@@ -468,87 +548,95 @@ public class Refresh {
 
     // ================= 主流程 =================
     static void run(long t0) throws Exception {
-        Path root = mcRoot();
-        if (root == null) {
-            log("✗ 找不到 Minecraft 根目录（PCL 的 Setup.ini 里没读到）");
+        mcRoots();
+        if (ROOTS.isEmpty()) {
+            log("✗ 找不到 Minecraft 根目录（config.ini 没配，PCL 的 Setup.ini 里也没读到）");
             System.exit(1);
             return;
         }
-        log("MC 根目录：" + root);
+        buildAliases();
+        log("游戏目录共 " + ROOTS.size() + " 个");
 
         List<Sess> idx = loadIndex();
+        // 旧版索引没有 r 字段：归给第一个目录，免得同一份日志被算两遍
+        String firstKey = rootKey(ROOTS.get(0));
+        for (Sess s : idx) if (s.r == null || s.r.isEmpty()) s.r = firstKey;
+
         Set<String> known = new HashSet<>();
-        for (Sess s : idx) known.add(s.i + "|" + s.f);
+        for (Sess s : idx) known.add(sessKey(s));
 
         List<Sess> liveSessions = new ArrayList<>();
         int added = 0;
-
-        List<Path> instances = listDirs(root.resolve("versions"));
         List<InstStat> instStats = new ArrayList<>();
 
-        for (Path inst : instances) {
-            String instName = inst.getFileName().toString();
-            Path logDir = inst.resolve("logs");
+        for (Path root : ROOTS) {
+            String rk = rootKey(root);
+            for (Path inst : listDirs(root.resolve("versions"))) {
+                String instName = inst.getFileName().toString();
+                Path logDir = inst.resolve("logs");
 
-            // 1) 会话日志（.log.gz，解析首尾时间戳）
-            if (Files.isDirectory(logDir)) {
-                List<Path> files;
-                try (Stream<Path> s = Files.list(logDir)) {
-                    files = s.filter(p -> p.getFileName().toString().matches("\\d{4}-\\d{2}-\\d{2}-\\d+\\.log\\.gz"))
-                            .sorted(Comparator.comparing(p -> p.getFileName().toString()))
-                            .collect(Collectors.toList());
-                } catch (Exception e) {
-                    files = new ArrayList<>();
-                }
-                for (Path f : files) {
-                    String n = f.getFileName().toString();
-                    String key = instName + "|" + n;
-                    if (known.contains(key)) continue;
-                    String txt;
-                    try (GZIPInputStream gz = new GZIPInputStream(Files.newInputStream(f))) {
-                        txt = new String(readAll(gz), UTF8);
+                // 1) 会话日志（.log.gz，解析首尾时间戳）
+                if (Files.isDirectory(logDir)) {
+                    List<Path> files;
+                    try (Stream<Path> s = Files.list(logDir)) {
+                        files = s.filter(p -> p.getFileName().toString().matches("\\d{4}-\\d{2}-\\d{2}-\\d+\\.log\\.gz"))
+                                .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                                .collect(Collectors.toList());
                     } catch (Exception e) {
-                        continue;
+                        files = new ArrayList<>();
                     }
-                    int[] t = parseTimes(txt);
-                    Sess s = new Sess();
-                    s.i = instName;
-                    s.f = n;
-                    s.d = n.substring(0, 10);
-                    s.s = t == null ? null : t[0];
-                    s.e = t == null ? null : t[1];
-                    s.sec = sessionSec(s.s, s.e);
-                    idx.add(s);
-                    known.add(key);
-                    added++;
-                }
-            }
-
-            // 2) 存档统计（累计，每次重读）
-            InstStat st = new InstStat();
-            st.name = instName;
-            st.saves = savesOf(inst);
-            instStats.add(st);
-
-            // 3) latest.log：还在进行 / 最近一次还没归档的会话（现算，不进索引）
-            try {
-                Path lp = logDir.resolve("latest.log");
-                if (Files.exists(lp)) {
-                    String txt = readText(lp);
-                    int[] t = parseTimes(txt);
-                    int sec = sessionSec(t == null ? null : t[0], t == null ? null : t[1]);
-                    if (sec > 0) {
+                    for (Path f : files) {
+                        String n = f.getFileName().toString();
+                        if (known.contains(rk + "|" + instName + "|" + n)) continue;
+                        String txt;
+                        try (GZIPInputStream gz = new GZIPInputStream(Files.newInputStream(f))) {
+                            txt = new String(readAll(gz), UTF8);
+                        } catch (Exception e) {
+                            continue;
+                        }
+                        int[] t = parseTimes(txt);
                         Sess s = new Sess();
+                        s.r = rk;
                         s.i = instName;
-                        s.d = dayKey(Files.getLastModifiedTime(lp).toMillis());
-                        s.s = t[0];
-                        s.e = t[1];
-                        s.sec = sec;
-                        s.live = true;
-                        liveSessions.add(s);
+                        s.f = n;
+                        s.d = n.substring(0, 10);
+                        s.s = t == null ? null : t[0];
+                        s.e = t == null ? null : t[1];
+                        s.sec = sessionSec(s.s, s.e);
+                        idx.add(s);
+                        known.add(rk + "|" + instName + "|" + n);
+                        added++;
                     }
                 }
-            } catch (Exception ignore) { }
+
+                // 2) 存档统计（累计，每次重读）
+                InstStat st = new InstStat();
+                st.name = instName;
+                st.root = rk;
+                st.saves = savesOf(inst);
+                instStats.add(st);
+
+                // 3) latest.log：还在进行 / 最近一次还没归档的会话（现算，不进索引）
+                try {
+                    Path lp = logDir.resolve("latest.log");
+                    if (Files.exists(lp)) {
+                        String txt = readText(lp);
+                        int[] t = parseTimes(txt);
+                        int sec = sessionSec(t == null ? null : t[0], t == null ? null : t[1]);
+                        if (sec > 0) {
+                            Sess s = new Sess();
+                            s.r = rk;
+                            s.i = instName;
+                            s.d = dayKey(Files.getLastModifiedTime(lp).toMillis());
+                            s.s = t[0];
+                            s.e = t[1];
+                            s.sec = sec;
+                            s.live = true;
+                            liveSessions.add(s);
+                        }
+                    }
+                } catch (Exception ignore) { }
+            }
         }
 
         // 排序：日期 + 小时
@@ -556,13 +644,22 @@ public class Refresh {
         saveIndex(idx);
         log("会话索引：共 " + idx.size() + " 条（本次新增 " + added + " 条）");
 
+        // 跨目录重名的实例，显示时前面加目录短名，免得两个「1.20.1-forge」混在一起
+        Map<String, Set<String>> nameRoots = new HashMap<>();
+        for (Sess s : idx) nameRoots.computeIfAbsent(s.i, k -> new HashSet<>()).add(s.r);
+        for (InstStat is : instStats) nameRoots.computeIfAbsent(is.name, k -> new HashSet<>()).add(is.root);
+        for (Map.Entry<String, Set<String>> e : nameRoots.entrySet()) {
+            if (e.getValue().size() > 1) DUP_INST.add(e.getKey());
+        }
+
         // ---------- 汇总 ----------
-        // latest.log 的会话若已归档成 .gz（同实例、起始时间相近）就跳过，避免重复计数
+        // latest.log 的会话若已归档成 .gz（同目录同实例、起始时间相近）就跳过，避免重复计数
         List<Sess> allSessions = new ArrayList<>(idx);
         for (Sess l : liveSessions) {
             boolean dup = false;
             for (Sess s : idx) {
-                if (Objects.equals(s.i, l.i) && Math.abs((s.s == null ? 0 : s.s) - (l.s == null ? 0 : l.s)) < 120) {
+                if (Objects.equals(s.r, l.r) && Objects.equals(s.i, l.i)
+                        && Math.abs((s.s == null ? 0 : s.s) - (l.s == null ? 0 : l.s)) < 120) {
                     dup = true;
                     break;
                 }
@@ -571,6 +668,7 @@ public class Refresh {
         }
 
         Stat st = new Stat();
+        st.rootCount = ROOTS.size();
         Map<String, Long> dayTotals = new HashMap<>();
         Map<String, Map<String, Long>> dayInst = new HashMap<>();
         Map<String, Long> instSess = new HashMap<>();
@@ -578,11 +676,12 @@ public class Refresh {
 
         for (Sess s : allSessions) {
             long sec = Math.max(0, s.sec);
+            String k = s.r + "|" + s.i;      // 目录 + 实例，跨目录同名的实例不会并成一条
             dayTotals.merge(s.d, sec, Long::sum);
-            dayInst.computeIfAbsent(s.d, k -> new HashMap<>()).merge(s.i, sec, Long::sum);
-            instSess.merge(s.i, sec, Long::sum);
-            String prev = instLast.get(s.i);
-            if (prev == null || s.d.compareTo(prev) > 0) instLast.put(s.i, s.d);
+            dayInst.computeIfAbsent(s.d, x -> new HashMap<>()).merge(k, sec, Long::sum);
+            instSess.merge(k, sec, Long::sum);
+            String prev = instLast.get(k);
+            if (prev == null || s.d.compareTo(prev) > 0) instLast.put(k, s.d);
             st.totalSess += sec;
         }
         st.dayTotals = dayTotals;
@@ -607,6 +706,7 @@ public class Refresh {
                 if (w.sec > 0) {
                     SaveRow r = new SaveRow();
                     r.inst = is.name;
+                    r.root = is.root;
                     r.name = w.name;
                     r.sec = w.sec;
                     r.last = w.last;
@@ -620,7 +720,8 @@ public class Refresh {
         // 实例榜：会话口径为主，存档统计作对照
         for (Map.Entry<String, Long> e : instSess.entrySet()) {
             InstRow r = new InstRow();
-            r.name = e.getKey();
+            r.root = rootOfKey(e.getKey());
+            r.name = instOfKey(e.getKey());
             r.sec = e.getValue();
             r.last = instLast.getOrDefault(e.getKey(), "");
             st.instRows.add(r);
@@ -629,10 +730,11 @@ public class Refresh {
             double sum = 0;
             for (Save w : is.saves) sum += w.sec;
             InstRow row = null;
-            for (InstRow r : st.instRows) if (r.name.equals(is.name)) { row = r; break; }
+            for (InstRow r : st.instRows) if (is.root.equals(r.root) && is.name.equals(r.name)) { row = r; break; }
             if (row != null) row.stat = sum;
             else if (sum > 0) {
                 InstRow r = new InstRow();
+                r.root = is.root;
                 r.name = is.name;
                 r.sec = 0;
                 r.stat = sum;
@@ -644,7 +746,7 @@ public class Refresh {
 
         writeHomepage(st);
         writePanel(st);
-        log("主页：" + HOME + (PCL_CUSTOM == null ? "（未接入 PCL）" : "（已同步到 " + PCL_CUSTOM + "）"));
+        log("主页：" + HOME + (PCL_CUSTOMS.isEmpty() ? "（未接入 PCL）" : "（已同步到 " + PCL_CUSTOMS.size() + " 个 PCL）"));
         log("面板：" + PANEL);
         log(String.format(Locale.ROOT, "用时 %.1f 秒", (System.currentTimeMillis() - t0) / 1000.0));
     }
@@ -686,7 +788,8 @@ public class Refresh {
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         L.add("        <TextBlock FontSize=\"24\" FontWeight=\"Bold\" HorizontalAlignment=\"Center\" Foreground=\"{DynamicResource ColorBrush1}\" Text=\"" + esc(fmtDur(st.totalSess)) + "\" />");
         L.add("        <TextBlock FontSize=\"11\" HorizontalAlignment=\"Center\" Margin=\"0,4,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\""
-                + esc("共 " + st.sessions + " 次启动 · 折合 " + (long) Math.floor(st.totalSess / MC_DAY) + " 个游戏日") + "\" />");
+                + esc("共 " + st.sessions + " 次启动 · 折合 " + (long) Math.floor(st.totalSess / MC_DAY) + " 个游戏日"
+                + (st.rootCount > 1 ? " · " + st.rootCount + " 个目录" : "")) + "\" />");
         L.add("        <StackPanel Margin=\"6,10,6,0\">");
         L.add(row("今天（" + todayName + "）", fmtDur(st.today)));
         L.add(row("昨天", fmtDur(st.yesterday)));
@@ -740,7 +843,7 @@ public class Refresh {
         for (int i = 0; i < n; i++) {
             InstRow r = st.instRows.get(i);
             double sec = Math.max(r.sec, r.stat);
-            L.add(row(r.name, fmtDur(sec) + (r.last.isEmpty() ? "" : "  ·  最近 " + r.last.substring(5))));
+            L.add(row(instLabel(r.root, r.name), fmtDur(sec) + (r.last.isEmpty() ? "" : "  ·  最近 " + r.last.substring(5))));
         }
         if (st.instRows.size() > 8) L.add(row("……另有 " + (st.instRows.size() - 8) + " 个实例", "", true, false));
         L.add("    </StackPanel>");
@@ -756,7 +859,7 @@ public class Refresh {
         int n = Math.min(8, st.saveRows.size());
         for (int i = 0; i < n; i++) {
             SaveRow r = st.saveRows.get(i);
-            L.add(row(r.name, fmtDur(r.sec) + "  ·  " + r.inst));
+            L.add(row(r.name, fmtDur(r.sec) + "  ·  " + instLabel(r.root, r.inst)));
         }
         if (st.saveRows.size() > 8) L.add(row("……另有 " + (st.saveRows.size() - 8) + " 个存档", "", true, false));
         L.add("    </StackPanel>");
@@ -786,21 +889,24 @@ public class Refresh {
             log("⚠ 主页写入失败：" + e.getMessage());
             return;
         }
-        if (PCL_CUSTOM == null) {
+        if (PCL_CUSTOMS.isEmpty()) {
             log("· 没有 PCL，主页只写在本目录，未同步");
             return;
         }
-        try {
-            Path tmp = Paths.get(PCL_CUSTOM.toString() + ".tmp");
-            Files.createDirectories(PCL_CUSTOM.getParent());
-            writeText(tmp, outText);
+        // 装了多个 PCL 就每个都写一份，谁打开都能看到同样的数字
+        for (Path dst : PCL_CUSTOMS) {
             try {
-                Files.move(tmp, PCL_CUSTOM, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Path tmp = Paths.get(dst.toString() + ".tmp");
+                Files.createDirectories(dst.getParent());
+                writeText(tmp, outText);
+                try {
+                    Files.move(tmp, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (Exception e) {
+                    Files.move(tmp, dst, StandardCopyOption.REPLACE_EXISTING);
+                }
             } catch (Exception e) {
-                Files.move(tmp, PCL_CUSTOM, StandardCopyOption.REPLACE_EXISTING);
+                log("⚠ 主页同步到 " + dst + " 失败：" + e.getMessage());
             }
-        } catch (Exception e) {
-            log("⚠ 镜像写入失败：" + e.getMessage());
         }
     }
 
@@ -840,7 +946,7 @@ public class Refresh {
         // 实例表
         StringBuilder instHtml = new StringBuilder();
         for (InstRow r : st.instRows) {
-            instHtml.append("<tr><td>").append(esc(r.name)).append("</td><td class=\"num\">")
+            instHtml.append("<tr><td>").append(esc(instLabel(r.root, r.name))).append("</td><td class=\"num\">")
                     .append(fmtDur(Math.max(r.sec, r.stat))).append("</td><td class=\"num dim\">")
                     .append(r.last.isEmpty() ? "—" : esc(r.last)).append("</td></tr>");
         }
@@ -849,7 +955,7 @@ public class Refresh {
         StringBuilder saveHtml = new StringBuilder();
         for (SaveRow r : st.saveRows) {
             saveHtml.append("<tr><td>").append(esc(r.name)).append("</td><td class=\"dim\">")
-                    .append(esc(r.inst)).append("</td><td class=\"num\">").append(fmtDur(r.sec))
+                    .append(esc(instLabel(r.root, r.inst))).append("</td><td class=\"num\">").append(fmtDur(r.sec))
                     .append("</td><td class=\"num dim\">").append(r.last.isEmpty() ? "—" : esc(r.last))
                     .append("</td></tr>");
         }
@@ -868,7 +974,7 @@ public class Refresh {
             StringBuilder insts = new StringBuilder();
             for (Map.Entry<String, Long> e : es) {
                 if (insts.length() > 0) insts.append(" · ");
-                insts.append(e.getKey()).append(' ').append(fmtShort(e.getValue()));
+                insts.append(keyLabel(e.getKey())).append(' ').append(fmtShort(e.getValue()));
             }
             dayHtml.append("<div class=\"dayrow\"><span class=\"d\">").append(d)
                     .append("</span><span class=\"b\"><i style=\"width:").append(pct)
@@ -888,6 +994,7 @@ public class Refresh {
                 .replace("{{YESTERDAY}}", esc(fmtDur(st.yesterday)))
                 .replace("{{WEEK7}}", esc(fmtDur(st.week7)))
                 .replace("{{WEEK30}}", esc(fmtDur(st.week30)))
+                .replace("{{ROOTS}}", st.rootCount > 1 ? " · " + st.rootCount + " 个游戏目录" : "")
                 .replace("{{HEAT}}", heat.toString())
                 .replace("{{INST}}", instHtml.toString())
                 .replace("{{SAVE}}", saveHtml.toString())
