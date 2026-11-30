@@ -391,6 +391,18 @@ function Invoke-Refresh([string]$java, [string[]]$games, [string[]]$pcls) {
     }
 }
 
+function Get-DefaultDataDir([string[]]$pcls) {
+    # 默认把统计产物放在「第一个 PCL 目录的上一层 \ MCPlaytimeTracker \ data」，
+    # 它跟着 PCL 走，不占用解压目录；一个 PCL 都没有就退回程序目录。
+    $first = ''
+    foreach ($p in @($pcls)) { if ($p) { $first = [string]$p; break } }
+    if ($first) {
+        $parent = Split-Path -Parent $first
+        if ($parent) { return (Join-Path (Join-Path $parent 'MCPlaytimeTracker') 'data') }
+    }
+    return $script:Root
+}
+
 function New-Shortcut([string]$lnk, [string]$target, [string]$workdir, [string]$args, [string]$desc) {
     $shell = New-Object -ComObject WScript.Shell
     $sc = $shell.CreateShortcut($lnk)
@@ -431,28 +443,27 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
         Log ('游戏目录：' + $game + '（' + (Get-InstCount $game) + ' 个实例）')
     }
 
-    # 数据目录：留空 = 跟程序放一起。换目录时把旧的会话索引带过去，历史不丢。
-    $dataDir = $script:Root
-    if ($data -and $data.Trim()) {
-        $dataDir = $data.Trim().TrimEnd('\')
-        if (-not (Test-Path -LiteralPath $dataDir)) {
-            try { [void](New-Item -ItemType Directory -Path $dataDir -Force) }
-            catch { return '数据目录建不出来：' + $dataDir }
-        }
-        if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) {
-            return '数据目录不是一个文件夹：' + $dataDir
-        }
-        if ($dataDir.TrimEnd('\') -ne $script:Root.TrimEnd('\')) {
-            Log ('数据目录：' + $dataDir)
-            $oldIdx = Join-Path $script:Root 'sessions.json'
-            $newIdx = Join-Path $dataDir 'sessions.json'
-            if ((Test-Path -LiteralPath $oldIdx) -and -not (Test-Path -LiteralPath $newIdx)) {
-                try {
-                    Copy-Item -LiteralPath $oldIdx -Destination $newIdx -Force
-                    Log '已把原来的会话索引复制过去（历史记录不会丢）'
-                    [void]$result.Add('旧会话索引已复制到新数据目录')
-                } catch { Log ('⚠ 复制旧索引失败：' + $_.Exception.Message) }
-            }
+    # 数据目录：没指定就用默认值（第一个 PCL 的上一层 \ MCPlaytimeTracker \ data，
+    # 一个 PCL 都没有才退回程序目录）。换目录时把旧的会话索引带过去，历史不丢。
+    $dataDir = Get-DefaultDataDir $pcls
+    if ($data -and $data.Trim()) { $dataDir = $data.Trim().TrimEnd('\') }
+    if (-not (Test-Path -LiteralPath $dataDir)) {
+        try { [void](New-Item -ItemType Directory -Path $dataDir -Force) }
+        catch { return '数据目录建不出来：' + $dataDir }
+    }
+    if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) {
+        return '数据目录不是一个文件夹：' + $dataDir
+    }
+    if ($dataDir.TrimEnd('\') -ne $script:Root.TrimEnd('\')) {
+        Log ('数据目录：' + $dataDir)
+        $oldIdx = Join-Path $script:Root 'sessions.json'
+        $newIdx = Join-Path $dataDir 'sessions.json'
+        if ((Test-Path -LiteralPath $oldIdx) -and -not (Test-Path -LiteralPath $newIdx)) {
+            try {
+                Copy-Item -LiteralPath $oldIdx -Destination $newIdx -Force
+                Log '已把原来的会话索引复制过去（历史记录不会丢）'
+                [void]$result.Add('旧会话索引已复制到新数据目录')
+            } catch { Log ('⚠ 复制旧索引失败：' + $_.Exception.Message) }
         }
     } else {
         Log ('数据目录：' + $dataDir + '（跟程序放一起）')
@@ -663,6 +674,7 @@ function Show-Ui {
     $tbData.Location = New-Object System.Drawing.Point(14, 24)
     $tbData.Size = New-Object System.Drawing.Size(566, 24)
     $tbData.Text = $script:Root
+    $script:LastDefaultData = $script:Root
     $gData.Controls.Add($tbData)
     $btnData = New-Object System.Windows.Forms.Button
     $btnData.Text = '浏览…'
@@ -673,7 +685,7 @@ function Show-Ui {
     $lblData.Location = New-Object System.Drawing.Point(16, 51)
     $lblData.Size = New-Object System.Drawing.Size(660, 20)
     $lblData.ForeColor = [System.Drawing.Color]::DimGray
-    $lblData.Text = '默认就是程序目录。想放到别处（比如会同步的网盘文件夹）就改这里，原来的会话索引会自动带过去。'
+    $lblData.Text = '默认放在第一个 PCL 目录旁边（上一层的 MCPlaytimeTracker\data）。想放别处就改这里，原来的会话索引会自动带过去。'
     $gData.Controls.Add($lblData)
 
     $tip = New-Object System.Windows.Forms.Label
@@ -761,6 +773,15 @@ function Show-Ui {
             $lblPcl.Text = '没检测到 PCL（不影响统计，只是主页那张卡片接不进去）。'
             Log '· 没找到 PCL'
         }
+        # 数据目录的默认值跟着「第一个 PCL」走；用户自己改过就保留他填的
+        $newDefault = Get-DefaultDataDir @($pclDirs | ForEach-Object { $_.Dir })
+        $cur = $tbData.Text.Trim()
+        if (-not $cur -or $cur -eq $script:LastDefaultData) {
+            $tbData.Text = $newDefault
+            Log ('统计数据默认放：' + $newDefault)
+        }
+        $script:LastDefaultData = $newDefault
+
         Log '检测完成，确认下面的内容没问题就点「开始安装」。'
     }
 
@@ -774,6 +795,7 @@ function Show-Ui {
         Write-Host ('SMOKE java=[' + $cbJava.Text + '] ' + $lblJava.Text)
         Write-Host ('SMOKE game=' + $lstGame.CheckedItems.Count + ' 项 [' + (($lstGame.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblGame.Text)
         Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
+        Write-Host ('SMOKE data=[' + $tbData.Text + '] ' + $lblData.Text)
         Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked + '/' + $cbDesk.Checked)
         $form.Close()
         return
