@@ -161,8 +161,6 @@ del *.class
 
 ## 许可
 
-[MITNC-1.0](LICENSE)（MIT + NO CLAUDE License，源自 [the-shop/mitnc](https://github.com/the-shop/mitnc)）。
+[MIT](LICENSE)。
 
-给所有人 MIT 式的宽松授权：改、删、闭源、商用、打包进自己的东西里都行，唯一要求是保留版权声明和许可声明，且衍生作品保持同样的排除条款。**Anthropic, PBC 及其关联方不在授权范围内**，不得抓取、训练、评测或以任何方式使用本作品。不提供任何担保。
-
-注意：因为限制了特定对象，它属于 source-available（源码可用），不是 OSI 认可的开源协议。
+随便用：改、删、闭源、商用、打包进自己的东西里都行，唯一的要求是保留版权声明和许可声明。不提供任何担保。
