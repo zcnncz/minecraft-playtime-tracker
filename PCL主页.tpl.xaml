@@ -30,13 +30,13 @@
         <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/CommandBlock.png"
                           Title="中文 Minecraft Wiki" Info="官方中文百科"
                           EventType="打开网页" EventData="https://zh.minecraft.wiki/" Type="Clickable" />
-        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/DiamondBlock.png"
+        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/RedstoneBlock.png"
                           Title="MineBBS" Info="Minecraft 中文社区与资源论坛"
                           EventType="打开网页" EventData="https://www.minebbs.com/" Type="Clickable" />
-        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/CraftingTable.png"
+        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/CobbleStone.png"
                           Title="投影网站 (拾木空间)" Info="Litematica 投影与蓝图分享"
                           EventType="打开网页" EventData="https://www.mcimg.com/" Type="Clickable" />
-        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/RedstoneBlock.png"
+        <local:MyListItem Margin="-5,14,-5,0" Logo="pack://application:,,,/images/Blocks/GrassPath.png"
                           Title="种子查看器" Info="Chunkbase：按种子查看群系与结构位置"
                           EventType="打开网页" EventData="https://www.chunkbase.com/apps/seed-map" Type="Clickable" />
     </StackPanel>
