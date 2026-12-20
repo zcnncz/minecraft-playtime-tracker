@@ -17,6 +17,7 @@ param(
     [string]$DataDir = '',
     [switch]$ReplaceHome,
     [switch]$RunOnce,
+    [switch]$AutoSwitchHome,
     [switch]$Check,
     [switch]$Apply,
     [switch]$UiSmoke
@@ -41,6 +42,7 @@ $script:LogBox = $null
 $script:Smoke = [bool]$UiSmoke
 $script:OptReplace = $false
 $script:OptRun = $true
+$script:OptAutoSwitch = $false
 
 function Log([string]$msg) {
     $line = '[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $msg
@@ -425,6 +427,50 @@ function Get-DefaultDataDir([string[]]$pcls) {
     return $script:Root
 }
 
+function Set-PclLocalHomepage([string]$pcl, [string]$backupDir) {
+    # 把 PCL 的 Setup.ini 里 UiCustomType 改成 1（自定义主页来源 = 读取本地文件），其余行原样保留
+    $ini = Join-Path $pcl 'Setup.ini'
+    if (-not (Test-Path -LiteralPath $ini)) { return '找不到 Setup.ini：' + $pcl }
+    try {
+        $lines = [System.IO.File]::ReadAllLines($ini, [System.Text.Encoding]::UTF8)
+    } catch { return '读取 Setup.ini 失败：' + $_.Exception.Message }
+
+    $found = $false
+    $changed = $false
+    $out = New-Object System.Collections.ArrayList
+    foreach ($ln in $lines) {
+        if ($ln -match '^\s*UiCustomType\s*:') {
+            $found = $true
+            if ($ln.Trim() -ne 'UiCustomType:1') { $changed = $true }
+            [void]$out.Add('UiCustomType:1')
+        } else {
+            [void]$out.Add($ln)
+        }
+    }
+    if (-not $found) { [void]$out.Add('UiCustomType:1'); $changed = $true }
+    if (-not $changed) {
+        Log ('PCL 主页来源已经是「读取本地文件」，无需修改：' + $pcl)
+        return 'UNCHANGED'
+    }
+
+    if ($backupDir) {
+        try {
+            if (-not (Test-Path -LiteralPath $backupDir)) { [void](New-Item -ItemType Directory -Path $backupDir -Force) }
+            $leaf = Split-Path -Leaf $pcl
+            if (-not $leaf) { $leaf = 'PCL' }
+            $bak = Join-Path $backupDir ('Setup_' + $leaf + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.ini')
+            Copy-Item -LiteralPath $ini -Destination $bak -Force
+            Log ('已备份 Setup.ini → ' + $bak)
+        } catch { Log ('⚠ 备份 Setup.ini 失败：' + $_.Exception.Message) }
+    }
+    try {
+        $enc = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllLines($ini, [string[]]$out.ToArray(), $enc)
+    } catch { return '写入 Setup.ini 失败：' + $_.Exception.Message }
+    Log ('已把 PCL 主页来源切到「读取本地文件」（UiCustomType:1）：' + $pcl)
+    return ''
+}
+
 function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string]$data) {
     $result = New-Object System.Collections.ArrayList
 
@@ -559,6 +605,24 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
         }
     }
 
+    if ($script:OptAutoSwitch) {
+        if ($pcls.Count -eq 0) {
+            Log '⚠ 没指定 PCL 目录，跳过自动切换主页来源'
+        } else {
+            $switched = 0
+            foreach ($pcl in $pcls) {
+                $err = Set-PclLocalHomepage $pcl $backupDir
+                if ($err -eq 'UNCHANGED') { continue }
+                if ($err) { Log ('⚠ ' + $err); [void]$result.Add('自动切换主页来源失败（' + (Split-Path -Leaf $pcl) + '）') }
+                else { $switched++ }
+            }
+            if ($switched -gt 0) {
+                Log '提示：如果 PCL 正开着，请关掉再打开，设置才会生效'
+                [void]$result.Add(('' + $switched + ' 个 PCL 的主页来源已切到本地文件（重开 PCL 生效）'))
+            }
+        }
+    }
+
     Log '安装完成'
     return ($result -join '；')
 }
@@ -593,7 +657,7 @@ function Show-Ui {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'MC 时长统计 · 安装'
-    $form.ClientSize = New-Object System.Drawing.Size(724, 806)
+    $form.ClientSize = New-Object System.Drawing.Size(724, 830)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
     $form.MaximizeBox = $false
@@ -685,7 +749,7 @@ function Show-Ui {
     $lblPcl.ForeColor = [System.Drawing.Color]::DimGray
     $gPcl.Controls.Add($lblPcl)
 
-    $gOpt = New-Group '安装选项' 446 68
+    $gOpt = New-Group '安装选项' 446 92
     $cbReplace = New-Object System.Windows.Forms.CheckBox
     $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到安装目录的「备份」文件夹）'
     $cbReplace.Location = New-Object System.Drawing.Point(16, 22)
@@ -699,6 +763,13 @@ function Show-Ui {
     $cbRun.Size = New-Object System.Drawing.Size(660, 22)
     $cbRun.Checked = $true
     $gOpt.Controls.Add($cbRun)
+
+    $cbAuto = New-Object System.Windows.Forms.CheckBox
+    $cbAuto.Text = '把 PCL 主页来源自动切到「读取本地文件」（改 Setup.ini 的 UiCustomType，原文件备份到安装目录的「备份」文件夹）'
+    $cbAuto.Location = New-Object System.Drawing.Point(16, 70)
+    $cbAuto.Size = New-Object System.Drawing.Size(660, 22)
+    $cbAuto.Checked = $true
+    $gOpt.Controls.Add($cbAuto)
 
     $gData = New-Group '安装目录（refresh.jar / refresh.vbs / 模板 / config.ini / 统计产物 全装到这里）' 548 76
     $tbData = New-Object System.Windows.Forms.TextBox
@@ -721,13 +792,13 @@ function Show-Ui {
 
     $tip = New-Object System.Windows.Forms.Label
     $tip.Text = '列表里的每一行都可以勾选/取消，路径不对就「添加…」或选中后「删除」。Java 只在这里检测一次，之后启动统计不再重复扫描。'
-    $tip.Location = New-Object System.Drawing.Point(16, 632)
+    $tip.Location = New-Object System.Drawing.Point(16, 656)
     $tip.Size = New-Object System.Drawing.Size(694, 20)
     $tip.ForeColor = [System.Drawing.Color]::DimGray
     $form.Controls.Add($tip)
 
     $logBox = New-Object System.Windows.Forms.TextBox
-    $logBox.Location = New-Object System.Drawing.Point(16, 656)
+    $logBox.Location = New-Object System.Drawing.Point(16, 680)
     $logBox.Size = New-Object System.Drawing.Size(694, 104)
     $logBox.Multiline = $true
     $logBox.ReadOnly = $true
@@ -738,20 +809,20 @@ function Show-Ui {
 
     $btnRe = New-Object System.Windows.Forms.Button
     $btnRe.Text = '重新检测'
-    $btnRe.Location = New-Object System.Drawing.Point(16, 768)
+    $btnRe.Location = New-Object System.Drawing.Point(16, 792)
     $btnRe.Size = New-Object System.Drawing.Size(96, 30)
     $form.Controls.Add($btnRe)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = '开始安装'
-    $btnOk.Location = New-Object System.Drawing.Point(506, 768)
+    $btnOk.Location = New-Object System.Drawing.Point(506, 792)
     $btnOk.Size = New-Object System.Drawing.Size(110, 30)
     $form.Controls.Add($btnOk)
     $form.AcceptButton = $btnOk
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = '取消'
-    $btnCancel.Location = New-Object System.Drawing.Point(626, 768)
+    $btnCancel.Location = New-Object System.Drawing.Point(626, 792)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
     $form.Controls.Add($btnCancel)
     $form.CancelButton = $btnCancel
@@ -827,7 +898,7 @@ function Show-Ui {
         Write-Host ('SMOKE game=' + $lstGame.CheckedItems.Count + ' 项 [' + (($lstGame.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblGame.Text)
         Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
         Write-Host ('SMOKE data=[' + $tbData.Text + '] ' + $lblData.Text)
-        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked)
+        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked + '/' + $cbAuto.Checked)
         $form.Close()
         return
     }
@@ -923,6 +994,7 @@ function Show-Ui {
 
         $script:OptReplace = $cbReplace.Checked
         $script:OptRun = $cbRun.Checked
+        $script:OptAutoSwitch = $cbAuto.Checked
 
         $summary = @()
         $summary += 'Java：' + $java
@@ -936,6 +1008,7 @@ function Show-Ui {
         }
         $data = $tbData.Text.Trim()
         $summary += '替换主页：' + $(if ($script:OptReplace) { '是' } else { '否' })
+        $summary += '自动切换 PCL 主页来源：' + $(if ($script:OptAutoSwitch) { '是' } else { '否' })
         $summary += '安装目录（程序+数据）：' + $(if ($data) { $data } else { $script:Root + '（跟程序放一起）' })
         $summary += ''
         $summary += '确认按这个装？'
@@ -973,6 +1046,7 @@ if ($Check) {
 if ($Apply) {
     $script:OptReplace = [bool]$ReplaceHome
     $script:OptRun = [bool]$RunOnce
+    $script:OptAutoSwitch = [bool]$AutoSwitchHome
 
     $j = $JavaPath
     # -GameDir / -PclDir 都支持用分号写多个，也支持数组
