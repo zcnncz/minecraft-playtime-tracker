@@ -316,6 +316,26 @@ public class Refresh {
         return m + "m";
     }
 
+    /** 主页紧凑列表用：中文、不含「秒」、整点省略分钟。 */
+    static String fmtZip(double raw) {
+        long sec = Math.max(0, Math.round(raw));
+        long h = sec / 3600;
+        long m = Math.round((sec % 3600) / 60.0);
+        if (h > 0) return h + " 小时" + (m > 0 ? " " + m + " 分" : "");
+        if (m > 0) return m + " 分";
+        return sec > 0 ? "不足 1 分" : "";
+    }
+
+    /** 网格格子里用：去掉所有空格，控制宽度。 */
+    static String fmtTight(double raw) {
+        long sec = Math.max(0, Math.round(raw));
+        long h = sec / 3600;
+        long m = Math.round((sec % 3600) / 60.0);
+        if (h > 0) return h + "时" + (m > 0 ? m + "分" : "");
+        if (m > 0) return m + "分";
+        return sec > 0 ? "<1分" : "—";
+    }
+
     static String esc(String s) {
         return String.valueOf(s)
                 .replace("&", "&amp;").replace("<", "&lt;")
@@ -414,6 +434,13 @@ public class Refresh {
 
     static String sessKey(Sess s) {
         return (s.r == null ? "" : s.r) + "|" + s.i + "|" + s.f;
+    }
+
+    /** 主页「最近在玩」用的一行。 */
+    static class Recent {
+        String when = "", root = "", name = "";
+        long sec;
+        boolean live;
     }
 
     static List<Sess> loadIndex() {
@@ -549,7 +576,7 @@ public class Refresh {
     }
 
     // ================= 汇总结构 =================
-    static class InstRow { String name, root; double sec, stat; String last = ""; }
+    static class InstRow { String name, root; double sec, stat; String last = ""; boolean removed; }
     static class SaveRow { String inst, root, name, last = ""; double sec; }
 
     static class Stat {
@@ -558,6 +585,7 @@ public class Refresh {
         String firstDay = "", lastDay = "";
         List<InstRow> instRows = new ArrayList<>();
         List<SaveRow> saveRows = new ArrayList<>();
+        List<Recent> recent = new ArrayList<>();
         Map<String, Long> dayTotals = new HashMap<>();
         Map<String, Map<String, Long>> dayInst = new HashMap<>();
         LocalDateTime updated = LocalDateTime.now();
@@ -759,7 +787,45 @@ public class Refresh {
             }
         }
         for (InstRow r : st.instRows) if (r.stat < 0) r.stat = 0;
+        // 实例的 versions 文件夹已经不在了 → 标记「已移除」：历史时长保留，界面要标出来
+        for (InstRow r : st.instRows) {
+            if (r.root == null || r.root.isEmpty() || r.name == null || r.name.isEmpty()) {
+                r.removed = true;
+                continue;
+            }
+            try {
+                r.removed = !Files.isDirectory(Paths.get(r.root).resolve("versions").resolve(r.name));
+            } catch (Exception e) {
+                r.removed = true;
+            }
+        }
         st.instRows.sort((a, b) -> Double.compare(Math.max(b.sec, b.stat), Math.max(a.sec, a.stat)));
+
+        // 最近启动的实例：只挑 PCL 当前游戏目录里、versions 文件夹还在的，主页上点一下就能启动
+        if (!ROOTS.isEmpty()) {
+            Path pclRoot = ROOTS.get(0);
+            String pk = rootKey(pclRoot);
+            List<Sess> desc = new ArrayList<>(allSessions);
+            desc.sort((a, b) -> {
+                int c = b.d.compareTo(a.d);
+                return c != 0 ? c : Integer.compare(b.s == null ? 0 : b.s, a.s == null ? 0 : a.s);
+            });
+            Set<String> seenInst = new HashSet<>();
+            for (Sess s : desc) {
+                if (st.recent.size() >= 4) break;
+                if (s.i == null || s.i.isEmpty() || !pk.equals(s.r)) continue;
+                if (!seenInst.add(s.i)) continue;
+                if (!Files.isDirectory(pclRoot.resolve("versions").resolve(s.i))) continue;
+                Recent r = new Recent();
+                r.name = s.i;
+                r.root = s.r;
+                r.when = s.d.length() >= 10 ? s.d.substring(5) : s.d;
+                if (s.s != null) r.when += " " + pad(s.s / 3600) + ":" + pad((s.s % 3600) / 60);
+                r.sec = Math.max(0, s.sec);
+                r.live = s.live;
+                st.recent.add(r);
+            }
+        }
 
         writeHomepage(st);
         writePanel(st);
@@ -780,7 +846,7 @@ public class Refresh {
     static String row(String label, String right, boolean dim, boolean strong) {
         String col = dim ? " Foreground=\"{DynamicResource ColorBrush4}\""
                 : (strong ? " Foreground=\"{DynamicResource ColorBrush1}\" FontWeight=\"Bold\"" : "");
-        return "            <Grid Margin=\"0,3,0,3\">\n"
+        return "            <Grid Margin=\"0,5,0,5\">\n"
                 + "                <Grid.ColumnDefinitions><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"Auto\" /></Grid.ColumnDefinitions>\n"
                 + "                <TextBlock FontSize=\"13\"" + col + " TextTrimming=\"CharacterEllipsis\" Text=\"" + esc(label) + "\" />\n"
                 + "                <TextBlock Grid.Column=\"1\" FontSize=\"13\" Margin=\"12,0,0,0\"" + col + " Text=\"" + esc(right) + "\" />\n"
@@ -789,37 +855,32 @@ public class Refresh {
 
     static String row(String label, String right) { return row(label, right, false, false); }
 
-    static String bar(long sec, long max) {
-        int n = max > 0 ? (int) Math.max(0, Math.round(sec * 12.0 / max)) : 0;
-        if (n <= 0) return "·";
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < n; i++) b.append('▇');
-        return b.toString();
-    }
-
     static String buildCard(Stat st) {
         String[] wd = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
         String todayName = wd[LocalDate.now().getDayOfWeek().getValue() % 7];
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"游戏时长\" Margin=\"0,0,8,0\">");
-        L.add("    <StackPanel Margin=\"25,40,23,15\">");
-        L.add("        <TextBlock FontSize=\"24\" FontWeight=\"Bold\" HorizontalAlignment=\"Center\" Foreground=\"{DynamicResource ColorBrush1}\" Text=\"" + esc(fmtDur(st.totalSess)) + "\" />");
-        L.add("        <TextBlock FontSize=\"11\" HorizontalAlignment=\"Center\" Margin=\"0,4,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\""
+        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"游戏时长\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
+        L.add("    <StackPanel Margin=\"25,40,25,15\">");
+        L.add("        <TextBlock FontSize=\"26\" FontWeight=\"Bold\" HorizontalAlignment=\"Center\" Foreground=\"{DynamicResource ColorBrush1}\" Text=\"" + esc(fmtDur(st.totalSess)) + "\" />");
+        L.add("        <TextBlock FontSize=\"11\" HorizontalAlignment=\"Center\" Margin=\"0,5,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\""
                 + esc("共 " + st.sessions + " 次启动 · 折合 " + (long) Math.floor(st.totalSess / MC_DAY) + " 个游戏日"
                 + (st.rootCount > 1 ? " · " + st.rootCount + " 个目录" : "")) + "\" />");
-        L.add("        <StackPanel Margin=\"6,10,6,0\">");
+        L.add("        <StackPanel Margin=\"4,14,4,0\">");
         L.add(row("今天（" + todayName + "）", fmtDur(st.today)));
         L.add(row("昨天", fmtDur(st.yesterday)));
         L.add(row("近 7 天", fmtDur(st.week7)));
         L.add(row("近 30 天", fmtDur(st.week30)));
         L.add("        </StackPanel>");
-        L.add("        <TextBlock FontSize=\"11\" Foreground=\"{DynamicResource ColorBrush4}\" HorizontalAlignment=\"Center\" Margin=\"0,10,0,0\" TextWrapping=\"Wrap\" Text=\""
-                + esc("更新于 " + pad(st.updated.getHour()) + ":" + pad(st.updated.getMinute()) + " · 点下面按钮重算") + "\" />");
-        L.add("        <local:MyButton Margin=\"0,10,0,0\" Height=\"34\" HorizontalAlignment=\"Center\" Padding=\"18,0,18,0\" Text=\"更新统计\" EventType=\"打开文件\" EventData=\"wscript.exe|"
+        L.add("        <TextBlock FontSize=\"11\" Foreground=\"{DynamicResource ColorBrush4}\" HorizontalAlignment=\"Center\" Margin=\"0,14,0,0\" TextWrapping=\"Wrap\" Text=\""
+                + esc("更新于 " + pad(st.updated.getHour()) + ":" + pad(st.updated.getMinute())) + "\" />");
+        L.add("        <Grid Margin=\"0,10,0,0\">");
+        L.add("            <Grid.ColumnDefinitions><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"*\" /></Grid.ColumnDefinitions>");
+        L.add("            <local:MyButton Grid.Column=\"0\" Height=\"34\" Margin=\"0,0,4,0\" Text=\"更新统计\" EventType=\"打开文件\" EventData=\"wscript.exe|"
                 + esc(DIR.resolve("refresh.vbs").toString()) + "\" ToolTip=\"扫描存档与会话日志，重算全部数字（静默，约 1 秒）\" />");
-        L.add("        <local:MyButton Margin=\"0,8,0,0\" Height=\"34\" HorizontalAlignment=\"Center\" Padding=\"18,0,18,0\" Text=\"刷新主页\" EventType=\"刷新主页\" EventData=\"\" ToolTip=\"统计算完后点这个，让 PCL 重新读取数字\" />");
-        L.add("        <local:MyButton Margin=\"0,8,0,0\" Height=\"34\" HorizontalAlignment=\"Center\" Padding=\"18,0,18,0\" Text=\"打开完整面板\" EventType=\"打开文件\" EventData=\""
+        L.add("            <local:MyButton Grid.Column=\"1\" Height=\"34\" Margin=\"4,0,4,0\" Text=\"刷新主页\" EventType=\"刷新主页\" EventData=\"\" ToolTip=\"统计算完后点这个，让 PCL 重新读取数字\" />");
+        L.add("            <local:MyButton Grid.Column=\"2\" Height=\"34\" Margin=\"4,0,0,0\" Text=\"完整面板\" EventType=\"打开文件\" EventData=\""
                 + esc(PANEL.toString()) + "\" ToolTip=\"打开日历热力图 / 每实例 / 每存档明细（本地网页）\" />");
+        L.add("        </Grid>");
         L.add("    </StackPanel>");
         L.add("</local:MyCard>");
         return String.join("\n", L);
@@ -827,24 +888,27 @@ public class Refresh {
 
     static String buildRight(Stat st) {
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Grid.Column=\"1\" Grid.Row=\"0\" Title=\"最近 14 天\" Margin=\"8,0,0,0\">");
-        L.add("    <StackPanel Margin=\"25,40,23,15\">");
-        LocalDate now = LocalDate.now();
-        List<String> keys = new ArrayList<>();
-        long max = 1;
-        for (int i = 0; i < 14; i++) {
-            String k = dayKey(now.minusDays(i));
-            keys.add(k);
-            max = Math.max(max, st.dayTotals.getOrDefault(k, 0L));
+        L.add("<local:MyCard Grid.Column=\"1\" Grid.Row=\"0\" Title=\"最近启动\" Margin=\"8,0,0,0\" VerticalAlignment=\"Stretch\">");
+        L.add("    <StackPanel Margin=\"25,40,25,15\" VerticalAlignment=\"Center\">");
+        if (st.recent.isEmpty()) {
+            L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"还没读到启动记录\" />");
         }
-        for (String k : keys) {
-            long sec = st.dayTotals.getOrDefault(k, 0L);
-            L.add("        <Grid Margin=\"0,2,0,2\">");
-            L.add("            <Grid.ColumnDefinitions><ColumnDefinition Width=\"Auto\" /><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"Auto\" /></Grid.ColumnDefinitions>");
-            L.add("            <TextBlock FontSize=\"12\" Foreground=\"{DynamicResource ColorBrush4}\" Width=\"48\" Text=\"" + esc(k.substring(5)) + "\" />");
-            L.add("            <TextBlock Grid.Column=\"1\" FontSize=\"11\" Margin=\"6,0,6,0\" Foreground=\"{DynamicResource ColorBrush3}\" Text=\"" + esc(bar(sec, max)) + "\" />");
-            L.add("            <TextBlock Grid.Column=\"2\" FontSize=\"12\" Text=\"" + esc(sec != 0 ? fmtShort(sec) : "—") + "\" />");
-            L.add("        </Grid>");
+        for (int i = 0; i < st.recent.size(); i++) {
+            Recent r = st.recent.get(i);
+            long total = 0;
+            for (InstRow ir : st.instRows) {
+                if (Objects.equals(ir.root, r.root) && Objects.equals(ir.name, r.name)) {
+                    total = (long) Math.max(ir.sec, ir.stat);
+                    break;
+                }
+            }
+            String info = "最近 " + r.when + (total > 0 ? " · 共 " + fmtZip(total) : "");
+            L.add("        <local:MyListItem Margin=\"-5," + (i == 0 ? "0" : "12") + ",-5,0\" Title=\"" + esc(r.name)
+                    + "\" Info=\"" + esc(info) + "\" EventType=\"启动游戏\" EventData=\"" + esc(r.name)
+                    + "\" Type=\"Clickable\" />");
+        }
+        if (!st.recent.isEmpty()) {
+            L.add("        <TextBlock FontSize=\"11\" Margin=\"0,16,0,0\" HorizontalAlignment=\"Center\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"点一下就启动，不用回版本列表\" />");
         }
         L.add("    </StackPanel>");
         L.add("</local:MyCard>");
@@ -856,13 +920,19 @@ public class Refresh {
         L.add("<local:MyCard Title=\"各整合包\" Margin=\"0,0,0,15\">");
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         if (st.instRows.isEmpty()) L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"还没有记录\" />");
-        int n = Math.min(8, st.instRows.size());
-        for (int i = 0; i < n; i++) {
+        // 前 8 名照常显示；已移除的实例不管排第几都补出来，免得以为历史被清掉了
+        List<InstRow> showInst = new ArrayList<>();
+        for (int i = 0; i < st.instRows.size(); i++) {
             InstRow r = st.instRows.get(i);
-            double sec = Math.max(r.sec, r.stat);
-            L.add(row(instLabel(r.root, r.name), fmtDur(sec) + (r.last.isEmpty() ? "" : "  ·  最近 " + r.last.substring(5))));
+            if (i < 8 || r.removed) showInst.add(r);
         }
-        if (st.instRows.size() > 8) L.add(row("……另有 " + (st.instRows.size() - 8) + " 个实例", "", true, false));
+        for (InstRow r : showInst) {
+            double sec = Math.max(r.sec, r.stat);
+            String label = instLabel(r.root, r.name) + (r.removed ? "（已移除）" : "");
+            L.add(row(label, fmtDur(sec) + (r.last.isEmpty() ? "" : "  ·  最近 " + r.last.substring(5))));
+        }
+        int restInst = st.instRows.size() - showInst.size();
+        if (restInst > 0) L.add(row("……另有 " + restInst + " 个实例", "", true, false));
         L.add("    </StackPanel>");
         L.add("</local:MyCard>");
         return String.join("\n", L);
@@ -888,9 +958,24 @@ public class Refresh {
         String t = readText(HOME);
         if (t == null) t = "";
         int a = t.indexOf(X0), b = t.indexOf(X1);
-        if (a < 0 || b < 0 || b < a) {
-            log("✗ 主页模板里找不到统计卡片标记，跳过写入");
-            return;
+        // 静态部分（横幅、常用网址）以模板为准：改 PCL主页.tpl.xaml 就能直接生效，
+        // 不用删掉 PCL主页.xaml 再重新生成；统计块每次重算。
+        String head = null, tail = null;
+        String tpl = readText(XAML_TPL);
+        if (tpl != null) {
+            int ta = tpl.indexOf(X0), tb = tpl.indexOf(X1);
+            if (ta >= 0 && tb > ta) {
+                head = tpl.substring(0, ta);
+                tail = tpl.substring(tb + X1.length());
+            }
+        }
+        if (head == null) {
+            if (a < 0 || b < 0 || b < a) {
+                log("✗ 主页模板里找不到统计卡片标记，跳过写入");
+                return;
+            }
+            head = t.substring(0, a);
+            tail = t.substring(b + X1.length());
         }
         String block = X0 + "\n"
                 + "<Grid Margin=\"0,0,0,15\">\n"
@@ -899,7 +984,7 @@ public class Refresh {
                 + buildCard(st) + "\n\n" + buildRight(st) + "\n"
                 + "</Grid>\n"
                 + buildInstCard(st) + "\n" + buildSaveCard(st) + "\n" + X1;
-        String outText = t.substring(0, a) + block + t.substring(b + X1.length());
+        String outText = head + block + tail;
         try {
             writeText(HOME, outText);
         } catch (Exception e) {
@@ -963,7 +1048,9 @@ public class Refresh {
         // 实例表
         StringBuilder instHtml = new StringBuilder();
         for (InstRow r : st.instRows) {
-            instHtml.append("<tr><td>").append(esc(instLabel(r.root, r.name))).append("</td><td class=\"num\">")
+            instHtml.append("<tr><td>").append(esc(instLabel(r.root, r.name)));
+            if (r.removed) instHtml.append(" <span class=\"dim\" style=\"font-size:12px\">已移除</span>");
+            instHtml.append("</td><td class=\"num\">")
                     .append(fmtDur(Math.max(r.sec, r.stat))).append("</td><td class=\"num dim\">")
                     .append(r.last.isEmpty() ? "—" : esc(r.last)).append("</td></tr>");
         }

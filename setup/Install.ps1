@@ -17,7 +17,6 @@ param(
     [string]$DataDir = '',
     [switch]$ReplaceHome,
     [switch]$RunOnce,
-    [switch]$DesktopShortcut,
     [switch]$Check,
     [switch]$Apply,
     [switch]$UiSmoke
@@ -37,11 +36,11 @@ if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'setup\refresh.jar')) {
 }
 if (-not $script:Root) { $script:Root = (Get-Location).Path }
 $script:SetupDir = $PSScriptRoot
+$script:LogDir = $PSScriptRoot   # 安装确定目录后改到安装目录，解压目录删了日志也不丢
 $script:LogBox = $null
 $script:Smoke = [bool]$UiSmoke
 $script:OptReplace = $false
 $script:OptRun = $true
-$script:OptDesk = $false
 
 function Log([string]$msg) {
     $line = '[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $msg
@@ -54,7 +53,7 @@ function Log([string]$msg) {
         Write-Host $line
     }
     try {
-        Add-Content -LiteralPath (Join-Path $script:SetupDir 'install.log') -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+        Add-Content -LiteralPath (Join-Path $script:LogDir 'install.log') -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch { }
 }
 
@@ -340,12 +339,13 @@ function Read-ExistingConfig {
     return $map
 }
 
-function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]$data) {
+function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]$data, [string]$cfgDir = '') {
+    if (-not $cfgDir) { $cfgDir = $script:Root }
     $lines = New-Object System.Collections.ArrayList
     [void]$lines.Add('# MC 时长统计 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。')
     [void]$lines.Add('# game= 和 pcl= 都可以写多行，一行一个目录，所有目录会一起统计。')
     [void]$lines.Add('java=' + $java)
-    if ($data -and ($data.TrimEnd('\') -ne $script:Root.TrimEnd('\'))) {
+    if ($data -and ($data.TrimEnd('\') -ne $cfgDir.TrimEnd('\'))) {
         [void]$lines.Add('# 统计产物（sessions.json、面板、主页快照）写到这个目录；删掉这行就回到程序目录')
         [void]$lines.Add('data=' + $data)
     }
@@ -358,14 +358,36 @@ function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]
     [void]$lines.Add('replaceHome=' + [int]$script:OptReplace)
     [void]$lines.Add('installedAt=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
     [void]$lines.Add('installer=1')
-    $path = Join-Path $script:Root 'config.ini'
+    $path = Join-Path $cfgDir 'config.ini'
     $enc = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($path, ($lines -join "`r`n") + "`r`n", $enc)
     Log ('配置已写入 config.ini（' + @($games).Count + ' 个游戏目录，' + @($pcls).Count + ' 个 PCL）')
 }
 
-function Invoke-Refresh([string]$java, [string[]]$games, [string[]]$pcls) {
-    $jar = Join-Path $script:Root 'refresh.jar'
+# 把运行文件装进数据目录：装完之后 data 目录自成一套（jar/vbs/模板/配置/产物都在里面）
+function Install-AppFiles([string]$appDir) {
+    if (-not $appDir) { return '没指定安装目录' }
+    if ($appDir.TrimEnd('\') -eq $script:Root.TrimEnd('\')) { return '' }
+    $files = @('refresh.jar', 'refresh.vbs', 'PCL主页.tpl.xaml', 'panel.tpl.html')
+    foreach ($f in $files) {
+        $src = Join-Path $script:Root $f
+        if (-not (Test-Path -LiteralPath $src)) {
+            if ($f -eq 'refresh.jar') { return '安装源里找不到 refresh.jar' }
+            continue
+        }
+        try {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $appDir $f) -Force
+        } catch {
+            return ('复制 ' + $f + ' 失败：' + $_.Exception.Message)
+        }
+    }
+    Log ('运行文件已装到：' + $appDir)
+    return ''
+}
+
+function Invoke-Refresh([string]$java, [string[]]$games, [string[]]$pcls, [string]$appDir = '') {
+    if (-not $appDir) { $appDir = $script:Root }
+    $jar = Join-Path $appDir 'refresh.jar'
     if (-not (Test-Path -LiteralPath $jar)) { return '找不到 refresh.jar' }
     $exe = $java -replace '(?i)javaw\.exe$', 'java.exe'
     if (-not (Test-Path -LiteralPath $exe)) { $exe = $java }
@@ -376,7 +398,7 @@ function Invoke-Refresh([string]$java, [string[]]$games, [string[]]$pcls) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $exe
         $psi.Arguments = $argLine
-        $psi.WorkingDirectory = $script:Root
+        $psi.WorkingDirectory = $appDir
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $psi.RedirectStandardOutput = $true
@@ -401,16 +423,6 @@ function Get-DefaultDataDir([string[]]$pcls) {
         if ($parent) { return (Join-Path (Join-Path $parent 'MCPlaytimeTracker') 'data') }
     }
     return $script:Root
-}
-
-function New-Shortcut([string]$lnk, [string]$target, [string]$workdir, [string]$args, [string]$desc) {
-    $shell = New-Object -ComObject WScript.Shell
-    $sc = $shell.CreateShortcut($lnk)
-    $sc.TargetPath = $target
-    if ($args) { $sc.Arguments = $args }
-    if ($workdir) { $sc.WorkingDirectory = $workdir }
-    if ($desc) { $sc.Description = $desc }
-    $sc.Save()
 }
 
 function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [string]$data) {
@@ -454,22 +466,46 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
     if (-not (Test-Path -LiteralPath $dataDir -PathType Container)) {
         return '数据目录不是一个文件夹：' + $dataDir
     }
-    if ($dataDir.TrimEnd('\') -ne $script:Root.TrimEnd('\')) {
-        Log ('数据目录：' + $dataDir)
-        $oldIdx = Join-Path $script:Root 'sessions.json'
+    $appDir = $dataDir
+
+    # 绿色安装：解压目录（Install.ps1 所在处）迟早会被删，日志和备份从这之后都写进安装目录
+    if ($appDir -and ($script:LogDir.TrimEnd('\') -ne $appDir.TrimEnd('\'))) {
+        try { $script:LogDir = $appDir } catch { }
+    }
+
+    if ($appDir.TrimEnd('\') -ne $script:Root.TrimEnd('\')) {
+        Log ('数据目录：' + $dataDir + '（运行文件也装到这里）')
         $newIdx = Join-Path $dataDir 'sessions.json'
-        if ((Test-Path -LiteralPath $oldIdx) -and -not (Test-Path -LiteralPath $newIdx)) {
+        if (-not (Test-Path -LiteralPath $newIdx)) {
+            # 旧索引可能在安装源目录，也可能在上一次安装目录（旧 config.ini 的 data= 指向那边）
+            $cands = @((Join-Path $script:Root 'sessions.json'))
             try {
-                Copy-Item -LiteralPath $oldIdx -Destination $newIdx -Force
-                Log '已把原来的会话索引复制过去（历史记录不会丢）'
-                [void]$result.Add('旧会话索引已复制到新数据目录')
-            } catch { Log ('⚠ 复制旧索引失败：' + $_.Exception.Message) }
+                $oldCfg = Join-Path $script:Root 'config.ini'
+                if (Test-Path -LiteralPath $oldCfg) {
+                    foreach ($ln in (Get-Content -LiteralPath $oldCfg -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                        if ($ln -match '^\s*data\s*=\s*(.+?)\s*$') { $cands += (Join-Path $Matches[1].Trim() 'sessions.json') }
+                    }
+                }
+            } catch { }
+            foreach ($cand in $cands) {
+                if (-not (Test-Path -LiteralPath $cand)) { continue }
+                if ([IO.Path]::GetFullPath($cand) -eq [IO.Path]::GetFullPath($newIdx)) { continue }
+                try {
+                    Copy-Item -LiteralPath $cand -Destination $newIdx -Force
+                    Log '已把原来的会话索引复制过去（历史记录不会丢）'
+                    [void]$result.Add('旧会话索引已复制到新数据目录')
+                    break
+                } catch { Log ('⚠ 复制旧索引失败：' + $_.Exception.Message) }
+            }
         }
     } else {
         Log ('数据目录：' + $dataDir + '（跟程序放一起）')
     }
+    # 运行文件（refresh.jar / refresh.vbs / 模板）一起装进数据目录，装完 data 目录自成一套
+    $copyErr = Install-AppFiles $appDir
+    if ($copyErr) { return $copyErr }
 
-    $backupDir = Join-Path $script:SetupDir '备份'
+    $backupDir = Join-Path $appDir '备份'
     if ($script:OptReplace -and $pcls.Count -gt 0) {
         foreach ($pcl in $pcls) {
             $custom = Join-Path $pcl 'Custom.xaml'
@@ -477,19 +513,30 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
                 if (-not (Test-Path -LiteralPath $backupDir)) { [void](New-Item -ItemType Directory -Path $backupDir -Force) }
                 $leaf = Split-Path -Leaf $pcl
                 if (-not $leaf) { $leaf = 'PCL' }
+                # 内容跟已有备份一模一样就不再存一份（反复重装不会堆垃圾）
+                try {
+                    $hash = (Get-FileHash -LiteralPath $custom -Algorithm SHA256).Hash
+                    $same = Get-ChildItem -LiteralPath $backupDir -Filter ('Custom_' + $leaf + '_*.xaml') -ErrorAction SilentlyContinue |
+                        Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $hash } |
+                        Select-Object -First 1
+                    if ($same) {
+                        Log ('原主页和已有备份一致，跳过 → 备份\' + $same.Name)
+                        continue
+                    }
+                } catch { }
                 $bak = Join-Path $backupDir ('Custom_' + $leaf + '_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.xaml')
                 Copy-Item -LiteralPath $custom -Destination $bak -Force
-                Log ('已备份原主页 → 备份\' + (Split-Path -Leaf $bak))
+                Log ('已备份原主页 → ' + $bak)
                 [void]$result.Add('原主页已备份（' + $leaf + '）')
             }
         }
     }
 
-    Write-Config $java $games $pcls $dataDir
+    Write-Config $java $games $pcls $dataDir $appDir
 
     if ($script:OptRun -or $script:OptReplace) {
         Log '正在统计（第一次要解析全部日志，稍等几秒）…'
-        $out = Invoke-Refresh $java $games $pcls
+        $out = Invoke-Refresh $java $games $pcls $appDir
         foreach ($l in ($out -split "`r?`n")) { if ($l.Trim()) { Log ('  ' + $l.Trim()) } }
     }
 
@@ -509,16 +556,6 @@ function Invoke-Install([string]$java, [string[]]$games, [string[]]$pcls, [strin
             } else {
                 Log '⚠ 还没有生成 PCL主页.xaml，跳过替换'
             }
-        }
-    }
-
-    if ($script:OptDesk) {
-        $desk = [Environment]::GetFolderPath('Desktop')
-        $panel = Join-Path $dataDir 'panel.html'
-        if ($desk -and (Test-Path -LiteralPath $panel)) {
-            New-Shortcut (Join-Path $desk 'MC 时长面板.lnk') $panel $script:Root '' '完整统计面板'
-            Log '桌面已创建「MC 时长面板」快捷方式'
-            [void]$result.Add('桌面面板快捷方式已创建')
         }
     }
 
@@ -556,7 +593,7 @@ function Show-Ui {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'MC 时长统计 · 安装'
-    $form.ClientSize = New-Object System.Drawing.Size(724, 830)
+    $form.ClientSize = New-Object System.Drawing.Size(724, 806)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
     $form.MaximizeBox = $false
@@ -648,9 +685,9 @@ function Show-Ui {
     $lblPcl.ForeColor = [System.Drawing.Color]::DimGray
     $gPcl.Controls.Add($lblPcl)
 
-    $gOpt = New-Group '安装选项' 446 92
+    $gOpt = New-Group '安装选项' 446 68
     $cbReplace = New-Object System.Windows.Forms.CheckBox
-    $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到「备份」文件夹）'
+    $cbReplace.Text = '把统计卡片写进 PCL 主页（每个勾选的 PCL 都写；原 Custom.xaml 自动备份到安装目录的「备份」文件夹）'
     $cbReplace.Location = New-Object System.Drawing.Point(16, 22)
     $cbReplace.Size = New-Object System.Drawing.Size(660, 22)
     $cbReplace.Checked = $true
@@ -663,13 +700,7 @@ function Show-Ui {
     $cbRun.Checked = $true
     $gOpt.Controls.Add($cbRun)
 
-    $cbDesk = New-Object System.Windows.Forms.CheckBox
-    $cbDesk.Text = '在桌面创建「MC 时长面板」快捷方式'
-    $cbDesk.Location = New-Object System.Drawing.Point(16, 70)
-    $cbDesk.Size = New-Object System.Drawing.Size(660, 22)
-    $gOpt.Controls.Add($cbDesk)
-
-    $gData = New-Group '统计数据放在哪（生成的 config.ini / sessions.json / 面板 / 主页快照都写这里）' 572 76
+    $gData = New-Group '安装目录（refresh.jar / refresh.vbs / 模板 / config.ini / 统计产物 全装到这里）' 548 76
     $tbData = New-Object System.Windows.Forms.TextBox
     $tbData.Location = New-Object System.Drawing.Point(14, 24)
     $tbData.Size = New-Object System.Drawing.Size(566, 24)
@@ -685,18 +716,18 @@ function Show-Ui {
     $lblData.Location = New-Object System.Drawing.Point(16, 51)
     $lblData.Size = New-Object System.Drawing.Size(660, 20)
     $lblData.ForeColor = [System.Drawing.Color]::DimGray
-    $lblData.Text = '默认放在第一个 PCL 目录旁边（上一层的 MCPlaytimeTracker\data）。想放别处就改这里，原来的会话索引会自动带过去。'
+    $lblData.Text = '默认放在第一个 PCL 目录旁边的 MCPlaytimeTracker\data。运行文件、统计产物、备份和日志都装到这里，装完整个目录可单独拷走。'
     $gData.Controls.Add($lblData)
 
     $tip = New-Object System.Windows.Forms.Label
     $tip.Text = '列表里的每一行都可以勾选/取消，路径不对就「添加…」或选中后「删除」。Java 只在这里检测一次，之后启动统计不再重复扫描。'
-    $tip.Location = New-Object System.Drawing.Point(16, 656)
+    $tip.Location = New-Object System.Drawing.Point(16, 632)
     $tip.Size = New-Object System.Drawing.Size(694, 20)
     $tip.ForeColor = [System.Drawing.Color]::DimGray
     $form.Controls.Add($tip)
 
     $logBox = New-Object System.Windows.Forms.TextBox
-    $logBox.Location = New-Object System.Drawing.Point(16, 680)
+    $logBox.Location = New-Object System.Drawing.Point(16, 656)
     $logBox.Size = New-Object System.Drawing.Size(694, 104)
     $logBox.Multiline = $true
     $logBox.ReadOnly = $true
@@ -707,20 +738,20 @@ function Show-Ui {
 
     $btnRe = New-Object System.Windows.Forms.Button
     $btnRe.Text = '重新检测'
-    $btnRe.Location = New-Object System.Drawing.Point(16, 792)
+    $btnRe.Location = New-Object System.Drawing.Point(16, 768)
     $btnRe.Size = New-Object System.Drawing.Size(96, 30)
     $form.Controls.Add($btnRe)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = '开始安装'
-    $btnOk.Location = New-Object System.Drawing.Point(506, 792)
+    $btnOk.Location = New-Object System.Drawing.Point(506, 768)
     $btnOk.Size = New-Object System.Drawing.Size(110, 30)
     $form.Controls.Add($btnOk)
     $form.AcceptButton = $btnOk
 
     $btnCancel = New-Object System.Windows.Forms.Button
     $btnCancel.Text = '取消'
-    $btnCancel.Location = New-Object System.Drawing.Point(626, 792)
+    $btnCancel.Location = New-Object System.Drawing.Point(626, 768)
     $btnCancel.Size = New-Object System.Drawing.Size(84, 30)
     $form.Controls.Add($btnCancel)
     $form.CancelButton = $btnCancel
@@ -778,7 +809,7 @@ function Show-Ui {
         $cur = $tbData.Text.Trim()
         if (-not $cur -or $cur -eq $script:LastDefaultData) {
             $tbData.Text = $newDefault
-            Log ('统计数据默认放：' + $newDefault)
+            Log ('安装目录默认：' + $newDefault)
         }
         $script:LastDefaultData = $newDefault
 
@@ -796,7 +827,7 @@ function Show-Ui {
         Write-Host ('SMOKE game=' + $lstGame.CheckedItems.Count + ' 项 [' + (($lstGame.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblGame.Text)
         Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
         Write-Host ('SMOKE data=[' + $tbData.Text + '] ' + $lblData.Text)
-        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked + '/' + $cbDesk.Checked)
+        Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked)
         $form.Close()
         return
     }
@@ -874,7 +905,7 @@ function Show-Ui {
 
     $btnData.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dlg.Description = '选一个文件夹存统计产物（sessions.json、面板、主页快照）'
+        $dlg.Description = '选一个文件夹作为安装目录（refresh.jar 和统计产物都装到这里）'
         if ($dlg.ShowDialog() -eq 'OK') {
             $tbData.Text = $dlg.SelectedPath
             $lblData.Text = '已改到别的文件夹；原来程序目录里的 sessions.json 会自动复制过去，历史不会丢。'
@@ -892,7 +923,6 @@ function Show-Ui {
 
         $script:OptReplace = $cbReplace.Checked
         $script:OptRun = $cbRun.Checked
-        $script:OptDesk = $cbDesk.Checked
 
         $summary = @()
         $summary += 'Java：' + $java
@@ -906,7 +936,7 @@ function Show-Ui {
         }
         $data = $tbData.Text.Trim()
         $summary += '替换主页：' + $(if ($script:OptReplace) { '是' } else { '否' })
-        $summary += '统计产物目录：' + $(if ($data) { $data } else { $script:Root + '（跟程序放一起）' })
+        $summary += '安装目录（程序+数据）：' + $(if ($data) { $data } else { $script:Root + '（跟程序放一起）' })
         $summary += ''
         $summary += '确认按这个装？'
         $r = [System.Windows.Forms.MessageBox]::Show(($summary -join "`r`n"), '最后确认', 'OKCancel', 'Question')
@@ -943,7 +973,6 @@ if ($Check) {
 if ($Apply) {
     $script:OptReplace = [bool]$ReplaceHome
     $script:OptRun = [bool]$RunOnce
-    $script:OptDesk = [bool]$DesktopShortcut
 
     $j = $JavaPath
     # -GameDir / -PclDir 都支持用分号写多个，也支持数组

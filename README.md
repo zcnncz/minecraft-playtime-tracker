@@ -13,19 +13,22 @@
 - **零常驻**：只有一个短命进程，算完就走，完成后台干净
 - **只用系统 Java**：要求 Java 17 或更高，不需要 Node、Python 或任何额外运行时
 - **数据全在本地**：读的是 `versions/<实例>/logs/*.log.gz` 和 `saves/<存档>/stats/*.json`
-- **删掉的实例仍留史**：会话索引留了底，实例删了总榜上还在（标注已移除）
+- **删掉的实例仍留史**：会话索引留了底，实例删了榜单上还在，并标注「（已移除）」
 - **支持多个游戏目录**：正式服 `.minecraft`、测试服、移动硬盘上的整合包……勾几个就统计几个，数字合并成一份
-
+- **支持多个 PCL**：PCL2 装了不止一份（或同时用 PCL2 和别的版本）也没关系，每个 PCL 的主页都会写一张卡片
+- **顺手快捷启动**：主页列出最近玩过的实例，点一下直接启动，不用回版本列表
+- **换电脑能跑**：路径全部自动识别，不写死盘符和用户名
 
 ## 会显示什么
 
-PCL 主页上三张卡：
+PCL 主页上的统计卡片：
 
 | 卡片 | 内容 |
 |---|---|
-| 游戏时长 | 总时长、启动次数、今天 / 昨天 / 近 7 天 / 近 30 天 |
-| 各整合包 | 每个实例的时长排行 |
-| 各存档 | 每个存档的累计时长 |
+| 游戏时长 | 总时长、启动次数、折合游戏日，今天 / 昨天 / 近 7 天 / 近 30 天 |
+| 最近启动 | 最近玩过的 4 个实例，点一下直接启动（只列 PCL 当前游戏目录里还存在的） |
+| 各整合包 | 每个实例的时长排行与最近游玩日期（已删除的标注「已移除」，历史照算） |
+| 各存档 | 每个存档的累计时长及所属实例 |
 
 另外生成一个自包含的 `panel.html`（双击即可打开，不联网、不需要服务）：90 天热力图、每实例明细、每存档明细、最近 60 天逐日记录。
 
@@ -35,28 +38,30 @@ PCL 主页上三张卡：
 - **Java 17 或更高**（玩 MC 的电脑基本都有；`javaw` 在 PATH 里就行）
 - PCL2（需要支持 XAML 自定义主页的版本）—— 可选，不装 PCL 也能生成面板
 
-## 安装
-**目前自动识别还不完善
-将pcl的快捷方式添加到桌面可100%自动识别**
+> 只用 PCL 自带下载的 Java 8 的人，得另外装一个 17/21 来跑统计。安装器里点「下载 Java 21」会打开下载页；Java 8 专用兼容版以后再单独出。
 
-**安装完成后请手动将pcl主页切换为本地文件，后续会在安装程序加入自动更改选项**
+## 安装
+
+> **小提示**
+> - 自动识别还不完善，把 PCL 的快捷方式放在桌面可以 100% 被识别到。
+> - 安装完成后，请在 PCL 里手动把自定义主页来源切换为「本地文件」（后续会在安装器里加入自动切换）。
 
 1. 下载 zip 解压到任意位置（别在压缩包里直接双击，会缺文件）
 2. 双击 **`安装.vbs`**（就在解压出来的第一层）
 3. 安装器自动检测 Java、游戏目录、PCL 目录，**每一项都可以改**：检测到的会全部列出来并默认勾上，不想统计的取消勾选，也可以「添加…」手动加目录、「删除」移除
-4. 「统计数据放在哪」默认是**第一个 PCL 目录上一层**的 `MCPlaytimeTracker\data`（PCL 在 `D:\yx\mc\PCL` 就落在 `D:\yx\mc\MCPlaytimeTracker\data`）；想放别处改一下就行，原来的 `sessions.json` 会自动复制过去
+4. 「安装目录」默认是**第一个 PCL 目录上一层**的 `MCPlaytimeTracker\data`（PCL 在 `D:\yx\mc\PCL` 就落在 `D:\yx\mc\MCPlaytimeTracker\data`）。运行文件（jar / vbs / 模板）、配置、统计产物、原主页备份和安装日志都装到这里，装完这一个目录就是完整的一套，可以单独拷走；解压出来的临时目录装完就能删。想放别处改一下就行，原来的 `sessions.json` 会自动复制过去
 5. 勾选项（默认已勾「把统计卡片写进 PCL 主页」和「装完立刻统计一次」）
 6. 点「开始安装」，最后会再确认一次路径，确认才写入
 
-安装器做四件事：写 `config.ini`、备份原来的 `Custom.xaml`、跑一次统计、把主页接进 PCL。
+安装器做五件事：把运行文件装进安装目录、写 `config.ini`、备份原来的 `Custom.xaml`、跑一次统计、把主页接进 PCL。
 环境只在安装时检测一次，之后 `refresh.vbs` 直接读配置，不再重复扫描。
 
 ## 日常使用
 
 - **更新统计**：PCL 主页点【更新统计】→ 等 1~2 秒 → 点【刷新主页】
-- **打开完整面板**：主页点【打开完整面板】，或双击 `setup\panel.html`
-- **改路径**：直接编辑 `config.ini`（UTF-8），或重新跑一次安装器
-- **改数据位置**：改 `config.ini` 里的 `data=<文件夹>`（删掉该行就回到程序目录 `setup\`）；换目录时先把旧的 `sessions.json` 拷过去，历史才不会从零算
+- **打开完整面板**：主页点【完整面板】，或双击安装目录里的 `panel.html`
+- **改路径**：直接编辑安装目录里的 `config.ini`（UTF-8），或重新跑一次安装器
+- **换安装目录**：重跑安装器改「安装目录」即可（程序文件、模板和 `sessions.json` 都会跟着过去）
 
 > 为什么要两步：PCL 的「打开文件」事件不等程序跑完，所以「算完」和「让 PCL 重读」只能分开点。
 
@@ -81,31 +86,37 @@ pcl=E:\PCL2
 
 ## 文件说明
 
-| 根目录 | 作用 |
+发布包根目录：
+
+| 文件 | 作用 |
 |---|---|
 | `安装.vbs` | 双击开始安装（隐藏控制台，调起安装界面） |
 | `Install.ps1` | 安装器本体：检测环境、界面、写配置 |
 | `使用说明.txt` | 给第一次用的人看的几句话 |
 | `README.md` / `LICENSE` | 说明与许可证 |
+| `setup\` | 安装源：`refresh.jar`、`refresh.vbs`、`PCL主页.tpl.xaml`、`panel.tpl.html` |
 
-`setup\` 里是程序本体，装完以后跑的就是这些：
+装完之后，下面这些全在**安装目录**（默认 `MCPlaytimeTracker\data`）：
 
 | 文件 | 作用 |
 |---|---|
 | `refresh.vbs` | 静默启动器（UTF-16LE 编码，别用 UTF-8 另存） |
 | `refresh.jar` | 分析程序，扫日志 → 算数字 → 写主页和面板 |
-| `config.ini` | 安装器生成的配置：Java、游戏目录（可多行）、PCL 目录（可多行）、数据目录（`data=`，可选）、选项 |
+| `config.ini` | 安装器生成的配置：Java、游戏目录（可多行）、PCL 目录（可多行）、选项 |
 | `PCL主页.tpl.xaml` | 主页模板（不会被修改；首次运行会据此生成 `PCL主页.xaml`） |
 | `panel.tpl.html` | 面板模板 |
 | `PCL主页.xaml` | 生成物，每次更新都会重写（已在 `.gitignore` 里） |
 | `panel.html` | 生成物，完整面板 |
 | `sessions.json` | 会话索引，约 25KB，记录每次游戏的起止；删了会重新扫日志 |
-| `Refresh.java` | 源码，只在仓库里，发布包不带 |
+| `备份\` | 原 `Custom.xaml` 的备份（内容相同的不会重复存） |
+| `install.log` | 安装日志 |
+
+`Refresh.java` 源码只在仓库里，发布包不带。
 
 ## 它是怎么找到 Minecraft 的
 
-安装时检测一次，结果写进 `config.ini`，之后直接读：
-**目前找不全，有待改进**
+安装时检测一次，结果写进 `config.ini`，之后直接读（目前识别还不完善，有待改进）：
+
 1. **Java**：本目录 `javaw.exe` → `JAVA_HOME` → 系统 PATH → PCL 自己的 Java 清单（`%APPDATA%\PCL\config.json`）→ 扫常见安装位置 → 游戏目录的 `runtime`
 2. **PCL 数据目录**：读桌面 / 公共桌面 / 开始菜单 / 任务栏的快捷方式，取 `.lnk` 的目标 exe，再按「exe 同目录有 Setup.ini → 下级子目录有 → 上一级有」推出
 3. **游戏目录**：从 PCL 的 `Setup.ini` 读 `LaunchFolderSelect`（支持 `$.minecraft\` 这种相对写法），也找 `.minecraft` 常见位置。**不依赖 PCL**，手动指到任意 `.minecraft` 都能用
@@ -128,14 +139,21 @@ pcl=E:\PCL2
 
 ## 回退 / 卸载
 
-- **恢复原来的主页**：安装时会把原 `Custom.xaml` 备份到 `备份\Custom_*.xaml`（在安装器旁边），覆盖回去即可
-- **彻底卸载**：删掉整个文件夹（不改注册表、不装服务、不留其他东西）
+- **恢复原来的主页**：安装时会把原 `Custom.xaml` 备份到安装目录下的 `备份\Custom_*.xaml`，覆盖回 PCL 的 `Custom.xaml` 即可；内容相同的备份不会重复存
+- **彻底卸载**：删掉 `MCPlaytimeTracker` 整个文件夹（不改注册表、不装服务、不留其他东西）
+
+## 已知限制
+
+- **需要 Java 17+**。用 PCL 内置下载的 Java 8 跑不起来（class 版本不兼容），Java 8 兼容版后续单独提供
+- **暂不支持 PCL 社区版（PCLCE）**，它的配置格式是 JSON 而不是 `Setup.ini`
+- 只支持 Windows
+- 没装 PCL 时只能看 `panel.html`，主页卡片接不进去
 
 ## 重新编译
 
 ```bat
 javac -encoding UTF-8 --release 17 -d . Refresh.java
-jar --create --file refresh.jar --main-class Refresh Refresh.class "Refresh$InstRow.class" "Refresh$InstStat.class" "Refresh$Json.class" "Refresh$Save.class" "Refresh$SaveRow.class" "Refresh$Sess.class" "Refresh$Stat.class"
+jar --create --file refresh.jar --main-class Refresh Refresh.class "Refresh$InstRow.class" "Refresh$InstStat.class" "Refresh$Json.class" "Refresh$Recent.class" "Refresh$Save.class" "Refresh$SaveRow.class" "Refresh$Sess.class" "Refresh$Stat.class"
 del *.class
 ```
 
