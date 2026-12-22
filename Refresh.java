@@ -342,6 +342,14 @@ public class Refresh {
                 .replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    /** 内嵌 <script> 的 JSON 字符串：转义引号、反斜杠与尖括号。 */
+    static String jsStr(String s) {
+        return "\"" + String.valueOf(s)
+                .replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+                .replace("\r", "\\r").replace("\n", "\\n") + "\"";
+    }
+
     static List<Path> listDirs(Path base) {
         if (base == null || !Files.isDirectory(base)) return new ArrayList<>();
         try (Stream<Path> s = Files.list(base)) {
@@ -1024,48 +1032,68 @@ public class Refresh {
         long maxDay = 1;
         for (String d : days) maxDay = Math.max(maxDay, st.dayTotals.get(d));
 
-        // 最近 90 天热力
-        LocalDate now = LocalDate.now();
-        List<String[]> cells = new ArrayList<>();
-        for (int i = 89; i >= 0; i--) {
-            String k = dayKey(now.minusDays(i));
-            long v = st.dayTotals.getOrDefault(k, 0L);
-            cells.add(new String[]{k, String.valueOf(v)});
-        }
-        StringBuilder heat = new StringBuilder();
-        for (int i = 0; i < cells.size(); i += 7) {
-            heat.append("<div class=\"wk\">");
-            for (int j = i; j < Math.min(i + 7, cells.size()); j++) {
-                String k = cells.get(j)[0];
-                long v = Long.parseLong(cells.get(j)[1]);
-                int lvl = v == 0 ? 0 : (v < 1800 ? 1 : (v < 5400 ? 2 : (v < 10800 ? 3 : 4)));
-                heat.append("<i class=\"cell l").append(lvl).append("\" title=\"")
-                        .append(k).append(" · ").append(v > 0 ? fmtDur(v) : "没玩").append("\"></i>");
+        // 日历数据：{"yyyy-MM-dd":{"t":秒,"i":[["实例",秒],...]}, ...}
+        StringBuilder cal = new StringBuilder("{");
+        for (String d : days) {
+            long v = st.dayTotals.getOrDefault(d, 0L);
+            if (v <= 0) continue;
+            if (cal.length() > 1) cal.append(",");
+            cal.append(jsStr(d)).append(":{\"t\":").append(v).append(",\"i\":[");
+            Map<String, Long> per = st.dayInst.getOrDefault(d, new HashMap<>());
+            List<Map.Entry<String, Long>> es = new ArrayList<>(per.entrySet());
+            es.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
+            for (int j = 0; j < es.size(); j++) {
+                if (j > 0) cal.append(",");
+                cal.append("[").append(jsStr(keyLabel(es.get(j).getKey()))).append(",").append(es.get(j).getValue()).append("]");
             }
-            heat.append("</div>");
+            cal.append("]}");
         }
+        cal.append("}");
 
-        // 实例表
+        // 实例表（前 5 行直接显示，其余折叠）
         StringBuilder instHtml = new StringBuilder();
-        for (InstRow r : st.instRows) {
-            instHtml.append("<tr><td>").append(esc(instLabel(r.root, r.name)));
-            if (r.removed) instHtml.append(" <span class=\"dim\" style=\"font-size:12px\">已移除</span>");
-            instHtml.append("</td><td class=\"num\">")
-                    .append(fmtDur(Math.max(r.sec, r.stat))).append("</td><td class=\"num dim\">")
-                    .append(r.last.isEmpty() ? "—" : esc(r.last)).append("</td></tr>");
+        StringBuilder instMore = new StringBuilder();
+        long maxInst = 1;
+        for (InstRow r : st.instRows) maxInst = Math.max(maxInst, (long) Math.max(r.sec, r.stat));
+        for (int i = 0; i < st.instRows.size(); i++) {
+            InstRow r = st.instRows.get(i);
+            long sec = (long) Math.max(r.sec, r.stat);
+            int pct = (int) Math.round(sec * 100.0 / maxInst);
+            StringBuilder row = new StringBuilder();
+            row.append("<tr><td class=\"rank\">").append(i + 1).append("</td><td class=\"name\">")
+                    .append(esc(instLabel(r.root, r.name)));
+            if (r.removed) row.append("<span class=\"tag\">已移除</span>");
+            row.append("</td><td><span class=\"bar\"><i style=\"width:").append(pct)
+                    .append("%\"></i></span></td><td class=\"num\">").append(fmtDur(sec))
+                    .append("</td><td class=\"num dim\">").append(r.last.isEmpty() ? "—" : esc(r.last))
+                    .append("</td></tr>\n");
+            (i < 5 ? instHtml : instMore).append(row);
         }
+        if (st.instRows.isEmpty()) instHtml.append("<tr><td colspan=\"5\" class=\"empty\">还没有记录</td></tr>\n");
 
         // 存档表
         StringBuilder saveHtml = new StringBuilder();
-        for (SaveRow r : st.saveRows) {
-            saveHtml.append("<tr><td>").append(esc(r.name)).append("</td><td class=\"dim\">")
-                    .append(esc(instLabel(r.root, r.inst))).append("</td><td class=\"num\">").append(fmtDur(r.sec))
+        StringBuilder saveMore = new StringBuilder();
+        long maxSave = 1;
+        for (SaveRow r : st.saveRows) maxSave = Math.max(maxSave, (long) r.sec);
+        for (int i = 0; i < st.saveRows.size(); i++) {
+            SaveRow r = st.saveRows.get(i);
+            int pct = (int) Math.round(r.sec * 100.0 / maxSave);
+            StringBuilder row = new StringBuilder();
+            row.append("<tr><td class=\"rank\">").append(i + 1).append("</td><td class=\"name\">")
+                    .append(esc(r.name)).append("</td><td class=\"dim\">")
+                    .append(esc(instLabel(r.root, r.inst))).append("</td><td><span class=\"bar\"><i style=\"width:")
+                    .append(pct).append("%\"></i></span></td><td class=\"num\">").append(fmtDur(r.sec))
                     .append("</td><td class=\"num dim\">").append(r.last.isEmpty() ? "—" : esc(r.last))
-                    .append("</td></tr>");
+                    .append("</td></tr>\n");
+            (i < 5 ? saveHtml : saveMore).append(row);
         }
+        if (st.saveRows.isEmpty()) saveHtml.append("<tr><td colspan=\"6\" class=\"empty\">没读到存档统计</td></tr>\n");
 
-        // 最近 60 天明细
+        // 最近 60 天明细（前 14 天直接显示，其余折叠）
         StringBuilder dayHtml = new StringBuilder();
+        StringBuilder dayMore = new StringBuilder();
+        String[] wdNames = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
         List<String> rev = new ArrayList<>(days);
         Collections.reverse(rev);
         for (int i = 0; i < Math.min(60, rev.size()); i++) {
@@ -1075,17 +1103,20 @@ public class Refresh {
             Map<String, Long> per = st.dayInst.getOrDefault(d, new HashMap<>());
             List<Map.Entry<String, Long>> es = new ArrayList<>(per.entrySet());
             es.sort((x, y) -> Long.compare(y.getValue(), x.getValue()));
-            StringBuilder insts = new StringBuilder();
+            StringBuilder chips = new StringBuilder();
             for (Map.Entry<String, Long> e : es) {
-                if (insts.length() > 0) insts.append(" · ");
-                insts.append(keyLabel(e.getKey())).append(' ').append(fmtShort(e.getValue()));
+                chips.append("<span class=\"chip\">").append(esc(keyLabel(e.getKey())))
+                        .append("<b>").append(fmtShort(e.getValue())).append("</b></span>");
             }
-            dayHtml.append("<div class=\"dayrow\"><span class=\"d\">").append(d)
-                    .append("</span><span class=\"b\"><i style=\"width:").append(pct)
-                    .append("%\"></i></span><span class=\"num\">").append(fmtDur(v))
-                    .append("</span></div><div class=\"dim tiny\">").append(esc(insts.toString()))
-                    .append("</div>");
+            String wd = wdNames[LocalDate.parse(d).getDayOfWeek().getValue() - 1];
+            StringBuilder item = new StringBuilder();
+            item.append("<div class=\"dayitem\"><div class=\"daymain\"><span class=\"d\">").append(d)
+                    .append("<em class=\"wd\">").append(wd).append("</em></span><span class=\"b\"><i style=\"width:")
+                    .append(pct).append("%\"></i></span><span class=\"num\">").append(fmtDur(v))
+                    .append("</span></div><div class=\"dayinst\">").append(chips).append("</div></div>\n");
+            (i < 14 ? dayHtml : dayMore).append(item);
         }
+        if (rev.isEmpty()) dayHtml.append("<div class=\"empty\">还没有记录</div>\n");
 
         String updated = st.updated.format(DateTimeFormatter.ofPattern("yyyy/M/d H:mm:ss"));
         String html = tpl
@@ -1099,10 +1130,16 @@ public class Refresh {
                 .replace("{{WEEK7}}", esc(fmtDur(st.week7)))
                 .replace("{{WEEK30}}", esc(fmtDur(st.week30)))
                 .replace("{{ROOTS}}", st.rootCount > 1 ? " · " + st.rootCount + " 个游戏目录" : "")
-                .replace("{{HEAT}}", heat.toString())
+                .replace("{{CAL}}", cal.toString())
+                .replace("{{TODAY_KEY}}", dayKey(st.updated.toLocalDate()))
+                .replace("{{INST_COUNT}}", String.valueOf(st.instRows.size()))
+                .replace("{{SAVE_COUNT}}", String.valueOf(st.saveRows.size()))
                 .replace("{{INST}}", instHtml.toString())
+                .replace("{{INST_MORE}}", instMore.toString())
                 .replace("{{SAVE}}", saveHtml.toString())
+                .replace("{{SAVE_MORE}}", saveMore.toString())
                 .replace("{{DAYS}}", dayHtml.toString())
+                .replace("{{DAYS_MORE}}", dayMore.toString())
                 .replace("{{UPDATED}}", esc(updated));
 
         try {
