@@ -827,6 +827,57 @@ function Show-Ui {
     $form.Controls.Add($btnCancel)
     $form.CancelButton = $btnCancel
 
+    # 小屏幕自适应：按屏幕工作区高度压缩两个列表和日志框；还放不下就允许纵向滚动
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $wantClient = 830
+    $clientH = [Math]::Max(520, [Math]::Min($wantClient, $wa.Height - 56))  # 56 = 标题栏 + 边框 + 上下留白
+    $need = $wantClient - $clientH
+    $gapTip = 32
+    $logH = 104
+    $instH = 150
+    if ($need -gt 0) {
+        $cut = [Math]::Min($need, 24); $gapTip -= $cut; $need -= $cut
+        $cut = [Math]::Min($need, 58); $logH -= $cut; $need -= $cut
+        $cut = [Math]::Min($need, 116)
+        $instH -= [int][Math]::Ceiling($cut / 2.0)
+        $need -= $cut
+    }
+    $gameY = 134
+    $pclY = $gameY + $instH + 6
+    $optY = $pclY + $instH + 6
+    $dataY = $optY + 92 + 10
+    $tipY = $dataY + 76 + $gapTip
+    $logY = $tipY + 20 + 4
+    $btnY = $logY + $logH + 8
+    $contentH = $btnY + 30 + 8
+    $lstH = [Math]::Max(40, $instH - 50)
+
+    $gGame.Location = New-Object System.Drawing.Point(14, $gameY)
+    $gGame.Size = New-Object System.Drawing.Size(696, $instH)
+    $lstGame.Size = New-Object System.Drawing.Size(566, $lstH)
+    $lblGame.Location = New-Object System.Drawing.Point(16, ($instH - 26))
+    $gPcl.Location = New-Object System.Drawing.Point(14, $pclY)
+    $gPcl.Size = New-Object System.Drawing.Size(696, $instH)
+    $lstPcl.Size = New-Object System.Drawing.Size(566, $lstH)
+    $lblPcl.Location = New-Object System.Drawing.Point(16, ($instH - 26))
+    $gOpt.Location = New-Object System.Drawing.Point(14, $optY)
+    $gData.Location = New-Object System.Drawing.Point(14, $dataY)
+    $tip.Location = New-Object System.Drawing.Point(16, $tipY)
+    $logBox.Location = New-Object System.Drawing.Point(16, $logY)
+    $logBox.Size = New-Object System.Drawing.Size(694, $logH)
+    $btnRe.Location = New-Object System.Drawing.Point(16, $btnY)
+    $btnOk.Location = New-Object System.Drawing.Point(506, $btnY)
+    $btnCancel.Location = New-Object System.Drawing.Point(626, $btnY)
+
+    if ($contentH -le $clientH) {
+        $form.ClientSize = New-Object System.Drawing.Size(724, $clientH)
+    } else {
+        $form.AutoScroll = $true
+        $form.AutoScrollMinSize = New-Object System.Drawing.Size(724, $contentH)
+        $form.ClientSize = New-Object System.Drawing.Size(742, $clientH)  # 多 18 给纵向滚动条让位
+    }
+    $script:LayoutInfo = ('窗口客户区 ' + $form.ClientSize.Width + 'x' + $form.ClientSize.Height + '，内容高 ' + $contentH + '，滚动=' + [bool]$form.AutoScroll)
+
     $script:JavaPaths = @{}
 
     $detect = {
@@ -899,6 +950,7 @@ function Show-Ui {
         Write-Host ('SMOKE pcl=' + $lstPcl.CheckedItems.Count + ' 项 [' + (($lstPcl.CheckedItems | ForEach-Object { $_ }) -join ' | ') + '] ' + $lblPcl.Text)
         Write-Host ('SMOKE data=[' + $tbData.Text + '] ' + $lblData.Text)
         Write-Host ('SMOKE 日志 ' + $logBox.Lines.Count + ' 行；选项 ' + $cbReplace.Checked + '/' + $cbRun.Checked + '/' + $cbAuto.Checked)
+        Write-Host ('SMOKE 布局 ' + $script:LayoutInfo + '；按钮底=' + ($btnOk.Location.Y + $btnOk.Height) + '；工作区高=' + [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height)
         $form.Close()
         return
     }
