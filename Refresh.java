@@ -938,7 +938,7 @@ public class Refresh {
 
     static String buildInstCard(Stat st) {
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"各整合包\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
+        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"整合包时长排名\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         if (st.instRows.isEmpty()) L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"还没有记录\" />");
         int show = Math.min(5, st.instRows.size());
@@ -969,7 +969,7 @@ public class Refresh {
 
     static String buildSaveCard(Stat st) {
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Grid.Column=\"1\" Grid.Row=\"0\" Title=\"各存档\" Margin=\"8,0,0,0\" VerticalAlignment=\"Stretch\">");
+        L.add("<local:MyCard Grid.Column=\"1\" Grid.Row=\"0\" Title=\"存档时长排名\" Margin=\"8,0,0,0\" VerticalAlignment=\"Stretch\">");
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         if (st.saveRows.isEmpty()) L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"没读到存档统计\" />");
         int show = Math.min(5, st.saveRows.size());
