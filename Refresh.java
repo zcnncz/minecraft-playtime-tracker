@@ -880,7 +880,7 @@ public class Refresh {
         String[] wd = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
         String todayName = wd[LocalDate.now().getDayOfWeek().getValue() % 7];
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"游戏时长\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
+        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"总游戏时长\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
         L.add("    <StackPanel Margin=\"25,40,25,15\">");
         L.add("        <TextBlock FontSize=\"26\" FontWeight=\"Bold\" HorizontalAlignment=\"Center\" Foreground=\"{DynamicResource ColorBrush1}\" Text=\"" + esc(fmtDur(st.totalSess)) + "\" />");
         L.add("        <TextBlock FontSize=\"11\" HorizontalAlignment=\"Center\" Margin=\"0,5,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\""
