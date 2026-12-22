@@ -1,6 +1,6 @@
 ﻿#requires -version 5
 <#
-  MC 时长统计 · 安装器
+  PCL2 时间统计主页 · 安装器
   ------------------------------------------------------------------
   第一次安装时跑一次：检测 Java / 游戏目录 / PCL 目录，让人确认或改，
   然后把配置写进 config.ini。之后 refresh.vbs 直接读配置，不再重复检测。
@@ -344,7 +344,7 @@ function Read-ExistingConfig {
 function Write-Config([string]$java, [string[]]$games, [string[]]$pcls, [string]$data, [string]$cfgDir = '') {
     if (-not $cfgDir) { $cfgDir = $script:Root }
     $lines = New-Object System.Collections.ArrayList
-    [void]$lines.Add('# MC 时长统计 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。')
+    [void]$lines.Add('# PCL2 时间统计主页 · 由安装器生成（UTF-8）。想改路径直接改这里，refresh.vbs 会照着跑。')
     [void]$lines.Add('# game= 和 pcl= 都可以写多行，一行一个目录，所有目录会一起统计。')
     [void]$lines.Add('java=' + $java)
     if ($data -and ($data.TrimEnd('\') -ne $cfgDir.TrimEnd('\'))) {
@@ -656,7 +656,7 @@ function Show-Ui {
     [System.Windows.Forms.Application]::EnableVisualStyles()
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'MC 时长统计 · 安装'
+    $form.Text = 'PCL2 时间统计主页 · 安装'
     $form.ClientSize = New-Object System.Drawing.Size(724, 830)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
@@ -921,7 +921,7 @@ function Show-Ui {
             Start-Process 'https://adoptium.net/temurin/releases/?version=21&os=windows&arch=x64&package=jdk'
             $lblJava.Text = '下载页已打开。装完（.msi 一路下一步）回来点「重新检测」就行。'
         } catch {
-            [void][System.Windows.Forms.MessageBox]::Show('打不开浏览器，手动访问：https://adoptium.net/temurin/releases/?version=21', 'MC 时长统计')
+            [void][System.Windows.Forms.MessageBox]::Show('打不开浏览器，手动访问：https://adoptium.net/temurin/releases/?version=21', 'PCL2 时间统计主页')
         }
     })
 
@@ -989,8 +989,8 @@ function Show-Ui {
         $java = $cbJava.Text.Trim()
         $games = @($lstGame.CheckedItems | ForEach-Object { [string]$_ })
         $pcls = @($lstPcl.CheckedItems | ForEach-Object { [string]$_ })
-        if (-not $java) { [void][System.Windows.Forms.MessageBox]::Show('请先指定 Java。', 'MC 时长统计'); return }
-        if ($games.Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show('请至少勾选一个游戏目录（点「添加…」也能加）。', 'MC 时长统计'); return }
+        if (-not $java) { [void][System.Windows.Forms.MessageBox]::Show('请先指定 Java。', 'PCL2 时间统计主页'); return }
+        if ($games.Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show('请至少勾选一个游戏目录（点「添加…」也能加）。', 'PCL2 时间统计主页'); return }
 
         $script:OptReplace = $cbReplace.Checked
         $script:OptRun = $cbRun.Checked
@@ -1029,7 +1029,7 @@ function Show-Ui {
             [void][System.Windows.Forms.MessageBox]::Show($msg, '没装成', 'OK', 'Warning')
             return
         }
-        [void][System.Windows.Forms.MessageBox]::Show(('装好了。' + $(if ($msg) { "`r`n`r`n" + $msg } else { '' }) + "`r`n`r`n现在打开 PCL 主页，就能看到统计卡片了。"), 'MC 时长统计', 'OK', 'Information')
+        [void][System.Windows.Forms.MessageBox]::Show(('装好了。' + $(if ($msg) { "`r`n`r`n" + $msg } else { '' }) + "`r`n`r`n现在打开 PCL 主页，就能看到统计卡片了。"), 'PCL2 时间统计主页', 'OK', 'Information')
         $form.Close()
     })
 

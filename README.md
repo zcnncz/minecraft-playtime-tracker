@@ -1,10 +1,10 @@
-﻿# 我的世界时间统计工具 · Minecraft Playtime Tracker
+﻿# PCL2 时间统计主页 · Minecraft Playtime Tracker
 
 把「总游玩时间 / 每个实例 / 每个存档 / 每天」统计出来，写进 PCL 的自定义主页。
 
 纯静态分析：点一下按钮，扫一遍本地日志，**1 秒内跑完自己退出**。没有常驻进程、不开端口、不联网、不写注册表。
 
-**[⬇ 下载最新安装包](https://github.com/zcnncz/minecraft-playtime-tracker/releases/latest)** · 解压后双击 `安装.vbs`
+**[⬇ 下载最新安装包](https://github.com/zcnncz/pcl2-time-stats-homepage/releases/latest)** · 解压后双击 `安装.vbs`
 
 ---
 
