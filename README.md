@@ -1,4 +1,4 @@
-﻿# PCL2 时间统计主页 · Minecraft Playtime Tracker
+﻿# PCL2 时间统计主页 · PCL2 Time Stats Homepage
 
 把「总游玩时间 / 每个实例 / 每个存档 / 每天」统计出来，写进 PCL 的自定义主页。
 
