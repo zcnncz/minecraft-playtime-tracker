@@ -863,6 +863,19 @@ public class Refresh {
 
     static String row(String label, String right) { return row(label, right, false, false); }
 
+    /** 排行榜两行条目：序号 + 名称/副标题 + 右侧加粗时长。 */
+    static String statRow(int rank, String name, String sub, String dur) {
+        return "        <Grid Margin=\"0,6,0,6\">\n"
+                + "            <Grid.ColumnDefinitions><ColumnDefinition Width=\"Auto\" /><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"Auto\" /></Grid.ColumnDefinitions>\n"
+                + "            <TextBlock Grid.Column=\"0\" FontSize=\"12\" FontWeight=\"Bold\" VerticalAlignment=\"Center\" Margin=\"0,0,8,0\" Foreground=\"{DynamicResource ColorBrush3}\" Text=\"" + rank + "\" />\n"
+                + "            <StackPanel Grid.Column=\"1\">\n"
+                + "                <TextBlock FontSize=\"13\" TextTrimming=\"CharacterEllipsis\" Text=\"" + esc(name) + "\" />\n"
+                + "                <TextBlock FontSize=\"11\" Margin=\"0,2,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" TextTrimming=\"CharacterEllipsis\" Text=\"" + esc(sub) + "\" />\n"
+                + "            </StackPanel>\n"
+                + "            <TextBlock Grid.Column=\"2\" FontSize=\"13\" FontWeight=\"Bold\" VerticalAlignment=\"Center\" Margin=\"10,0,0,0\" Text=\"" + esc(dur) + "\" />\n"
+                + "        </Grid>";
+    }
+
     static String buildCard(Stat st) {
         String[] wd = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
         String todayName = wd[LocalDate.now().getDayOfWeek().getValue() % 7];
@@ -925,22 +938,30 @@ public class Refresh {
 
     static String buildInstCard(Stat st) {
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Title=\"各整合包\" Margin=\"0,0,0,15\">");
+        L.add("<local:MyCard Grid.Column=\"0\" Grid.Row=\"0\" Title=\"各整合包\" Margin=\"0,0,8,0\" VerticalAlignment=\"Stretch\">");
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         if (st.instRows.isEmpty()) L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"还没有记录\" />");
-        // 前 8 名照常显示；已移除的实例不管排第几都补出来，免得以为历史被清掉了
-        List<InstRow> showInst = new ArrayList<>();
-        for (int i = 0; i < st.instRows.size(); i++) {
+        int show = Math.min(5, st.instRows.size());
+        for (int i = 0; i < show; i++) {
             InstRow r = st.instRows.get(i);
-            if (i < 8 || r.removed) showInst.add(r);
-        }
-        for (InstRow r : showInst) {
             double sec = Math.max(r.sec, r.stat);
-            String label = instLabel(r.root, r.name) + (r.removed ? "（已移除）" : "");
-            L.add(row(label, fmtDur(sec) + (r.last.isEmpty() ? "" : "  ·  最近 " + r.last.substring(5))));
+            String sub = r.last.isEmpty() ? "" : "最近 " + r.last.substring(5);
+            if (r.removed) sub = sub.isEmpty() ? "已移除" : sub + " · 已移除";
+            L.add(statRow(i + 1, instLabel(r.root, r.name), sub, fmtDur(sec)));
         }
-        int restInst = st.instRows.size() - showInst.size();
-        if (restInst > 0) L.add(row("……另有 " + restInst + " 个实例", "", true, false));
+        if (st.instRows.size() > show) {
+            int rest = 0, restRemoved = 0;
+            double restSec = 0;
+            for (int i = show; i < st.instRows.size(); i++) {
+                InstRow r = st.instRows.get(i);
+                rest++;
+                if (r.removed) restRemoved++;
+                restSec += Math.max(r.sec, r.stat);
+            }
+            String txt = "其余 " + rest + " 个 · 共 " + fmtDur(restSec)
+                    + (restRemoved > 0 ? "（含已移除 " + restRemoved + " 个）" : "");
+            L.add("        <TextBlock FontSize=\"11\" Margin=\"0,10,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" TextWrapping=\"Wrap\" Text=\"" + esc(txt) + "\" />");
+        }
         L.add("    </StackPanel>");
         L.add("</local:MyCard>");
         return String.join("\n", L);
@@ -948,15 +969,27 @@ public class Refresh {
 
     static String buildSaveCard(Stat st) {
         List<String> L = new ArrayList<>();
-        L.add("<local:MyCard Title=\"各存档\" Margin=\"0,0,0,0\">");
+        L.add("<local:MyCard Grid.Column=\"1\" Grid.Row=\"0\" Title=\"各存档\" Margin=\"8,0,0,0\" VerticalAlignment=\"Stretch\">");
         L.add("    <StackPanel Margin=\"25,40,23,15\">");
         if (st.saveRows.isEmpty()) L.add("        <TextBlock FontSize=\"13\" Foreground=\"{DynamicResource ColorBrush4}\" Text=\"没读到存档统计\" />");
-        int n = Math.min(8, st.saveRows.size());
-        for (int i = 0; i < n; i++) {
+        int show = Math.min(5, st.saveRows.size());
+        for (int i = 0; i < show; i++) {
             SaveRow r = st.saveRows.get(i);
-            L.add(row(r.name, fmtDur(r.sec) + "  ·  " + instLabel(r.root, r.inst)));
+            String inst = instLabel(r.root, r.inst);
+            String sub = r.last.isEmpty() ? inst : (inst.isEmpty() ? "最近 " + r.last.substring(5) : inst + " · 最近 " + r.last.substring(5));
+            L.add(statRow(i + 1, r.name, sub, fmtDur(r.sec)));
         }
-        if (st.saveRows.size() > 8) L.add(row("……另有 " + (st.saveRows.size() - 8) + " 个存档", "", true, false));
+        if (st.saveRows.size() > show) {
+            int rest = 0;
+            double restSec = 0;
+            for (int i = show; i < st.saveRows.size(); i++) {
+                SaveRow r = st.saveRows.get(i);
+                rest++;
+                restSec += r.sec;
+            }
+            String txt = "其余 " + rest + " 个 · 共 " + fmtDur(restSec);
+            L.add("        <TextBlock FontSize=\"11\" Margin=\"0,10,0,0\" Foreground=\"{DynamicResource ColorBrush4}\" TextWrapping=\"Wrap\" Text=\"" + esc(txt) + "\" />");
+        }
         L.add("    </StackPanel>");
         L.add("</local:MyCard>");
         return String.join("\n", L);
@@ -991,7 +1024,12 @@ public class Refresh {
                 + "    <Grid.RowDefinitions><RowDefinition Height=\"Auto\" /></Grid.RowDefinitions>\n"
                 + buildCard(st) + "\n\n" + buildRight(st) + "\n"
                 + "</Grid>\n"
-                + buildInstCard(st) + "\n" + buildSaveCard(st) + "\n" + X1;
+                + "<Grid Margin=\"0,0,0,15\">\n"
+                + "    <Grid.ColumnDefinitions><ColumnDefinition Width=\"*\" /><ColumnDefinition Width=\"*\" /></Grid.ColumnDefinitions>\n"
+                + "    <Grid.RowDefinitions><RowDefinition Height=\"Auto\" /></Grid.RowDefinitions>\n"
+                + buildInstCard(st) + "\n\n" + buildSaveCard(st) + "\n"
+                + "</Grid>\n"
+                + X1;
         String outText = head + block + tail;
         try {
             writeText(HOME, outText);
